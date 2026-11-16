@@ -5,10 +5,13 @@ import com.modlens.core.model.MetricSample;
 import com.modlens.core.model.MetricType;
 import com.modlens.core.model.ModInfo;
 import com.modlens.core.model.TelemetryBatch;
+import com.modlens.core.profiler.model.ProfilingReport;
 import com.modlens.core.protocol.JsonCodec;
 import com.modlens.core.protocol.MessageType;
 import com.modlens.core.protocol.ProtocolMessage;
+import com.modlens.core.protocol.RecordingStatusPayload;
 import com.modlens.neoforge.ipc.ModlensLocalServer;
+import com.modlens.neoforge.profiler.JfrController;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,8 +27,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class EndToEndTelemetryTest {
 
     @Test
-    @DisplayName("Should establish local authenticated connection and stream telemetry end-to-end")
-    void shouldStreamTelemetryEndToEnd(@TempDir Path tempDir) throws Exception {
+    @DisplayName("Should establish local authenticated connection, stream telemetry, and control JFR profiling end-to-end")
+    void shouldStreamTelemetryAndControlProfiling(@TempDir Path tempDir) throws Exception {
         // 1. Prepare environment metadata with detected mods
         List<ModInfo> mods = List.of(
                 new ModInfo("minecraft", "Minecraft", "1.21.1"),
@@ -35,8 +38,10 @@ class EndToEndTelemetryTest {
                 "1.21.1", "NeoForge", "21.1.266", "0.1.0-alpha", "21.0.10", "Windows", mods
         );
 
-        // 2. Start local IPC server
+        // 2. Start local IPC server & JFR Controller
         ModlensLocalServer server = new ModlensLocalServer(tempDir, serverEnv);
+        JfrController jfrController = new JfrController(tempDir, server, serverEnv);
+        server.setJfrController(jfrController);
         server.start();
 
         // Wait briefly for server port allocation
@@ -51,6 +56,8 @@ class EndToEndTelemetryTest {
         try {
             CompletableFuture<EnvironmentInfo> authFuture = new CompletableFuture<>();
             CompletableFuture<TelemetryBatch> telemetryFuture = new CompletableFuture<>();
+            CompletableFuture<RecordingStatusPayload> recordingActiveFuture = new CompletableFuture<>();
+            CompletableFuture<ProfilingReport> reportFuture = new CompletableFuture<>();
 
             // 3. Connect client using server's auth token
             URI serverUri = new URI("ws://127.0.0.1:" + port);
@@ -72,9 +79,22 @@ class EndToEndTelemetryTest {
                 }
 
                 @Override
+                public void onRecordingStatusChanged(RecordingStatusPayload status) {
+                    if (status.isRecording()) {
+                        recordingActiveFuture.complete(status);
+                    }
+                }
+
+                @Override
+                public void onProfilingReportReceived(ProfilingReport report) {
+                    reportFuture.complete(report);
+                }
+
+                @Override
                 public void onError(Throwable throwable) {
                     authFuture.completeExceptionally(throwable);
                     telemetryFuture.completeExceptionally(throwable);
+                    reportFuture.completeExceptionally(throwable);
                 }
             });
 
@@ -109,8 +129,30 @@ class EndToEndTelemetryTest {
             assertEquals(15.2, receivedBatch.samples().get(0).value());
             assertEquals(MetricType.FPS, receivedBatch.samples().get(1).type());
 
+            // 7. Test JFR Profiling start/stop via IPC
+            client.startRecording("E2E Test Session", 10);
+            RecordingStatusPayload startedStatus = recordingActiveFuture.get(5, TimeUnit.SECONDS);
+            assertNotNull(startedStatus);
+            assertTrue(startedStatus.isRecording());
+
+            // Run some CPU work while recording
+            long dummy = 0;
+            for (int i = 0; i < 100_000; i++) dummy += Math.cos(i);
+            Thread.sleep(100);
+
+            // Stop recording
+            client.stopRecording();
+
+            // 8. Assert profiling report received and parsed
+            ProfilingReport report = reportFuture.get(5, TimeUnit.SECONDS);
+            assertNotNull(report);
+            assertEquals("E2E Test Session", report.recordingName());
+            assertNotNull(report.topHotspots());
+            assertNotNull(report.samplesByMod());
+
             client.close();
         } finally {
+            jfrController.shutdown();
             server.shutdown();
         }
     }

@@ -74,13 +74,19 @@ Launches the standalone Modlens Desktop application:
 ```
 The desktop application automatically discovers the running Minecraft session, authenticates using the session token, and streams real-time metrics (MSPT, TPS, FPS, Heap usage, and loaded mod metadata).
 
+### 5. Running a CPU & GC Profiling Session
+1. In the Modlens desktop app, navigate to the **"CPU Profiler & Hotspots"** tab.
+2. Enter a session name, select a sampling rate (10ms, 20ms, or 50ms), and click **Start Profiling**.
+3. Play or perform your test scenario in Minecraft.
+4. Click **Stop & Generate Report**. The app automatically parses the JFR recording, ranks the top CPU hotspot methods, calculates the mod CPU percentage breakdown, and summarizes GC pause impact.
+
 ---
 
 ## Roadmap
 
 - **Phase 0 (Completed):** Project Foundation — Multi-module Gradle build, verified NeoForge 1.21.1 setup, pure core domain models, minimal mod entry point, automated unit tests.
 - **Phase 1 (Completed):** Telemetry & Local Communication — Non-blocking `TelemetryBuffer`, game-loop metric collectors (MSPT, TPS, FPS, JVM heap, chunks, entities), authenticated localhost WebSocket IPC, and standalone `:desktop` dashboard.
-- **Phase 2 (Next):** Profiling Foundation — Java Flight Recorder (JFR) capture and hotspot analysis.
-- **Phase 3:** Diagnostic Engine — Root-cause attribution, confidence scoring, and recommendations.
+- **Phase 2 (Completed):** Profiling Foundation — Controlled Java Flight Recorder (JFR) capture, native parser in `:core`, class-to-mod attribution (`ModAttributor`), and interactive profiler dashboard.
+- **Phase 3 (Next):** Diagnostic Engine — Root-cause attribution, confidence scoring, explainable findings, and actionable recommendations.
 
 For full specifications, refer to [ARCHITECTURE.md](file:///D:/Projects/modlens/docs/ARCHITECTURE.md) and [PROJECT_PLAN.md](file:///D:/Projects/modlens/docs/PROJECT_PLAN.md).

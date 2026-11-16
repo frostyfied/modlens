@@ -16,5 +16,9 @@ public interface ModlensClientListener {
 
     void onTelemetryBatchReceived(TelemetryBatch batch);
 
+    void onRecordingStatusChanged(com.modlens.core.protocol.RecordingStatusPayload status);
+
+    void onProfilingReportReceived(com.modlens.core.profiler.model.ProfilingReport report);
+
     void onError(Throwable throwable);
 }

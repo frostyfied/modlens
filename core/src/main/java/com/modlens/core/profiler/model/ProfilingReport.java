@@ -1,0 +1,41 @@
+package com.modlens.core.profiler.model;
+
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Complete performance profiling report generated from a JFR recording session.
+ *
+ * @param recordingId           unique recording identifier
+ * @param recordingName         user-friendly session title
+ * @param startedAtEpochMs      session start epoch
+ * @param stoppedAtEpochMs      session end epoch
+ * @param durationMs            total recording duration in milliseconds
+ * @param totalExecutionSamples total number of CPU stack samples gathered
+ * @param topHotspots           ranked list of highest-frequency method hotspots
+ * @param gcPauses              all GC pause events captured during recording
+ * @param totalGcPauseMs        cumulative GC pause duration in milliseconds
+ * @param samplesByMod          aggregated sample counts grouped by attributed mod ID
+ */
+public record ProfilingReport(
+        String recordingId,
+        String recordingName,
+        long startedAtEpochMs,
+        long stoppedAtEpochMs,
+        long durationMs,
+        long totalExecutionSamples,
+        List<ExecutionHotspot> topHotspots,
+        List<GcPauseEvent> gcPauses,
+        double totalGcPauseMs,
+        Map<String, Long> samplesByMod
+) {
+    public ProfilingReport {
+        Objects.requireNonNull(recordingId, "recordingId cannot be null");
+        Objects.requireNonNull(recordingName, "recordingName cannot be null");
+        topHotspots = topHotspots == null ? Collections.emptyList() : List.copyOf(topHotspots);
+        gcPauses = gcPauses == null ? Collections.emptyList() : List.copyOf(gcPauses);
+        samplesByMod = samplesByMod == null ? Collections.emptyMap() : Map.copyOf(samplesByMod);
+    }
+}

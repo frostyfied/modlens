@@ -110,3 +110,21 @@ This document tracks significant technical and architectural choices made for Mo
   - Boots in under 250 milliseconds.
   - Clean, responsive UI with metrics cards, real-time telemetry tables, and searchable mod tables.
   - Decoupled from the backend, allowing a future migration to Compose Multiplatform when visual charting needs expand.
+
+---
+
+## ADR 008: Native Java Flight Recorder (JFR) Profiling with Package-Based Mod Attribution
+
+- **Date:** 2026-11-16
+- **Status:** Accepted
+- **Context:**
+  Profiling must accurately identify which methods, classes, and mods cause CPU or GC spikes without requiring JVM restart flags, native agent DLLs, or complex profiler setups.
+- **Decision:**
+  - Leverage standard Java 21 `jdk.jfr.Recording` for on-demand profiling sessions.
+  - Parse recordings with standard `jdk.jfr.consumer.RecordingFile` in `:core`.
+  - Implement heuristic package attribution via `ModAttributor` to categorize samples into `minecraft`, `neoforge`, `jvm`, or third-party mod IDs.
+- **Consequences:**
+  - Zero external native profiler dependencies.
+  - Extremely low overhead (< 1-2% CPU overhead during profiling).
+  - Profiling sessions can be started and stopped on-the-fly directly from the desktop UI.
+

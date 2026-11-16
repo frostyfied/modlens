@@ -301,15 +301,16 @@ Build one complete, small vertical slice before expanding into every diagnostic 
 
 **Exit condition:** The desktop application displays live data from a running NeoForge 1.21.1 instance without noticeable gameplay impact. *(Achieved: End-to-end verified on 2026-11-16)*
 
-### Phase 2 — JFR profiling
+### Phase 2 — JFR profiling [COMPLETED]
 
-- Add controlled JFR recording start/stop.
-- Store recordings with session metadata.
-- Parse useful CPU, thread, and GC events.
-- Show basic evidence and identify candidate hotspots.
-- Add tests using small sample recordings.
+- [x] Add controlled JFR recording start/stop via `JfrController` in `:neoforge`.
+- [x] Store `.jfr` recording dumps in `<gameDir>/modlens-profiles/` with session metadata.
+- [x] Parse CPU execution samples (`jdk.ExecutionSample`) and GC pause events (`jdk.GarbageCollection`) using Java 21's native `jdk.jfr.consumer` in `:core`.
+- [x] Implement `ModAttributor` to map executed classes and methods to owning mod IDs (`minecraft`, `neoforge`, `jvm`, or third-party mods).
+- [x] Build interactive "CPU Profiler & Hotspots" tab in `:desktop` with recording controls, top-hotspot method table, mod CPU breakdown, and GC impact summaries.
+- [x] Add automated unit and integration tests verifying JFR recording, parsing, attribution, and IPC control end-to-end.
 
-**Exit condition:** A user can record a session and inspect a useful first profiling report.
+**Exit condition:** A user can record a session and inspect a useful first profiling report. *(Achieved: Verified end-to-end on 2026-11-16)*
 
 ### Phase 3 — First diagnostic findings
 

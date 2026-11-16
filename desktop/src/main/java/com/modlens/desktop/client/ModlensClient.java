@@ -52,6 +52,14 @@ public class ModlensClient extends WebSocketClient {
             } else if (protoMsg.type() == MessageType.TELEMETRY_BATCH) {
                 TelemetryBatch batch = JsonCodec.fromJson(protoMsg.payloadJson(), TelemetryBatch.class);
                 listener.onTelemetryBatchReceived(batch);
+            } else if (protoMsg.type() == MessageType.RECORDING_STATUS) {
+                com.modlens.core.protocol.RecordingStatusPayload status =
+                        JsonCodec.fromJson(protoMsg.payloadJson(), com.modlens.core.protocol.RecordingStatusPayload.class);
+                listener.onRecordingStatusChanged(status);
+            } else if (protoMsg.type() == MessageType.PROFILING_REPORT) {
+                com.modlens.core.profiler.model.ProfilingReport report =
+                        JsonCodec.fromJson(protoMsg.payloadJson(), com.modlens.core.profiler.model.ProfilingReport.class);
+                listener.onProfilingReportReceived(report);
             }
         } catch (Exception e) {
             listener.onError(e);
@@ -67,6 +75,28 @@ public class ModlensClient extends WebSocketClient {
     @Override
     public void onError(Exception ex) {
         listener.onError(ex);
+    }
+
+    public void startRecording(String recordingName, int samplePeriodMs) {
+        if (!isOpen() || !authenticated) return;
+        com.modlens.core.protocol.RecordingControlPayload payload =
+                new com.modlens.core.protocol.RecordingControlPayload(null, recordingName, samplePeriodMs);
+        ProtocolMessage msg = ProtocolMessage.create(
+                MessageType.START_RECORDING,
+                "desktop-ctl",
+                JsonCodec.toJson(payload)
+        );
+        send(JsonCodec.toJson(msg));
+    }
+
+    public void stopRecording() {
+        if (!isOpen() || !authenticated) return;
+        ProtocolMessage msg = ProtocolMessage.create(
+                MessageType.STOP_RECORDING,
+                "desktop-ctl",
+                "{}"
+        );
+        send(JsonCodec.toJson(msg));
     }
 
     public boolean isAuthenticated() {

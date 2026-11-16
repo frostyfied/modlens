@@ -39,6 +39,11 @@ public class ModlensLocalServer extends WebSocketServer {
     // Set of WebSocket connections that have completed handshake authentication
     private final Set<WebSocket> authenticatedClients = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private volatile boolean isRunning = false;
+    private com.modlens.neoforge.profiler.JfrController jfrController;
+
+    public void setJfrController(com.modlens.neoforge.profiler.JfrController jfrController) {
+        this.jfrController = jfrController;
+    }
 
     public ModlensLocalServer(Path gameDir, EnvironmentInfo environmentInfo) {
         // Port 0 selects any free ephemeral port
@@ -117,6 +122,19 @@ public class ModlensLocalServer extends WebSocketServer {
         if (msg.type() == MessageType.HEARTBEAT) {
             ProtocolMessage echo = ProtocolMessage.create(MessageType.HEARTBEAT, sessionId, "{}");
             conn.send(JsonCodec.toJson(echo));
+        } else if (msg.type() == MessageType.START_RECORDING && jfrController != null) {
+            com.modlens.core.protocol.RecordingControlPayload payload =
+                    JsonCodec.fromJson(msg.payloadJson(), com.modlens.core.protocol.RecordingControlPayload.class);
+            jfrController.startRecording(payload.recordingId(), payload.recordingName(), payload.samplePeriodMs());
+        } else if (msg.type() == MessageType.STOP_RECORDING && jfrController != null) {
+            jfrController.stopRecording();
+        } else if (msg.type() == MessageType.RECORDING_STATUS && jfrController != null) {
+            ProtocolMessage statusMsg = ProtocolMessage.create(
+                    MessageType.RECORDING_STATUS,
+                    sessionId,
+                    JsonCodec.toJson(jfrController.getStatus())
+            );
+            conn.send(JsonCodec.toJson(statusMsg));
         }
     }
 

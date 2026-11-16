@@ -112,3 +112,29 @@ Modlens is designed as a decoupled, multi-module system that separates pure diag
 - **Zero Blocking on Game Threads:** All in-game collectors write samples to `TelemetryBuffer.offer()`. The buffer uses a non-blocking `ConcurrentLinkedDeque` with a drop-oldest overflow policy. Under heavy load, samples are dropped rather than stalling the tick loop.
 - **Background Worker:** `TelemetryWorker` runs at 2 Hz on a daemon thread. It drains samples, batches them into `TelemetryBatch`, serializes to JSON, and broadcasts.
 - **Zero-Client Optimization:** When no desktop client is connected, JSON serialization and network broadcasts are skipped entirely, keeping CPU overhead undetectable during normal play.
+
+---
+
+## 5. JFR Profiling & Mod Attribution Subsystem
+
+Modlens integrates the native Java Flight Recorder (JFR) engine directly within the runtime environment:
+
+1. **In-Engine Recording (`JfrController`):**
+   - Activated dynamically via `START_RECORDING` IPC command from `:desktop`.
+   - Captures `jdk.ExecutionSample` events at configurable sampling intervals (10ms, 20ms, or 50ms).
+   - Captures `jdk.GarbageCollection` events for stop-the-world pause analysis.
+   - Dumps to `<gameDir>/modlens-profiles/recording-<id>.jfr` on completion.
+
+2. **Native Parsing (`JfrParser` in `:core`):**
+   - Uses `jdk.jfr.consumer.RecordingFile` to process events directly from the `.jfr` file.
+   - Extracts top-of-stack methods (Self Time) to pinpoint hot execution paths.
+   - Aggregates stop-the-world GC pause events and cumulative pause impact.
+
+3. **Mod Attribution (`ModAttributor`):**
+   - Maps fully qualified class names to mod IDs:
+     - Platform namespaces: `net.minecraft.*`, `com.mojang.*` -> `minecraft`
+     - Loader namespaces: `net.neoforged.*`, `cpw.mods.*` -> `neoforge`
+     - Runtime namespaces: `java.*`, `jdk.*`, `sun.*` -> `jvm`
+     - Third-party mods: Matched against installed mod identifiers and package naming heuristics.
+   - Marks hotspots as `isModCode` (true for third-party mods, false for vanilla/engine) to help users immediately isolate modded bottlenecks from engine overhead.
+

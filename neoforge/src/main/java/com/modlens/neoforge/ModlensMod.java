@@ -39,6 +39,7 @@ public class ModlensMod {
     private final EnvironmentInfo environmentInfo;
     private ModlensLocalServer localServer;
     private TelemetryWorker telemetryWorker;
+    private com.modlens.neoforge.profiler.JfrController jfrController;
 
     public ModlensMod(IEventBus modEventBus, ModContainer modContainer) {
         String modVersion = modContainer.getModInfo().getVersion().toString();
@@ -98,11 +99,18 @@ public class ModlensMod {
         this.telemetryWorker = new TelemetryWorker(telemetryBuffer, localServer, jvmCollector, environmentInfo);
         this.telemetryWorker.start();
 
+        // Initialize JFR Profiling controller
+        this.jfrController = new com.modlens.neoforge.profiler.JfrController(gameDir, localServer, environmentInfo);
+        this.localServer.setJfrController(jfrController);
+
         // Ensure clean server shutdown on JVM termination
         Runtime.getRuntime().addShutdownHook(new Thread(this::shutdown, "Modlens-Shutdown-Hook"));
     }
 
     private void shutdown() {
+        if (jfrController != null) {
+            jfrController.shutdown();
+        }
         if (telemetryWorker != null) {
             telemetryWorker.stop();
         }
