@@ -351,14 +351,17 @@ Build one complete, small vertical slice before expanding into every diagnostic 
 
 **Exit condition:** A user can launch the desktop app first, launch Minecraft, observe live boot timing, and inspect an attributed phase and mod breakdown once the main menu appears. *(Achieved: Verified on 2026-11-16)*
 
-### Phase 5 — Repeatable benchmarks
+### Phase 5 — Repeatable benchmarks [COMPLETED]
 
-- Add isolated benchmark worlds/scenarios.
-- Record environment and workload metadata.
-- Add repeat runs and variance reporting.
-- Compare before/after sessions.
+- [x] Standardize benchmark scenarios: Stationary Simulation Baseline, Automated Waypoint Flight, World-Gen Stress, and Manual Custom Gameplay.
+- [x] Implement in-engine `BenchmarkRunner` with warm-up (JIT settling) and measured duration phases.
+- [x] Implement automated camera/player navigation for reproducible 3D waypoint flights.
+- [x] Record comprehensive statistical metrics: Average FPS, 1% Lows, 0.1% Lows, MSPT percentiles (p50, p95, p99), peak heap, and world seed/location metadata.
+- [x] Build A/B Comparison engine (`BenchmarkComparison`) in `:core` computing deltas, statistical percentages, verdict outcomes, and compatibility caveats.
+- [x] Build interactive "Repeatable Benchmarks" tab in `:desktop` with scenario controls, live progress countdown, history log, and side-by-side A/B comparison studio.
+- [x] Add automated unit and integration tests verifying percentile calculations, A/B verdicts, and IPC benchmark messaging.
 
-**Exit condition:** Users can run a documented benchmark twice and understand how comparable the results are.
+**Exit condition:** Users can run a documented benchmark twice and understand how comparable the results are. *(Achieved: Verified on 2026-11-16)*
 
 ### Phase 6 — Product expansion
 

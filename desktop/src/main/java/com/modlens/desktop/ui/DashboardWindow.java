@@ -134,6 +134,30 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     private Timer autoListenerTimer;
     private boolean userManuallyDisconnected = false;
 
+    // Repeatable Benchmarks & Comparison components
+    private final List<com.modlens.core.benchmark.BenchmarkResult> recordedBenchmarks = new ArrayList<>();
+    private JComboBox<com.modlens.core.benchmark.BenchmarkScenario> scenarioCombo;
+    private JTextField warmupField;
+    private JTextField durationField;
+    private JButton startBenchmarkButton;
+    private JButton cancelBenchmarkButton;
+    private JProgressBar benchmarkProgressBar;
+    private JLabel benchmarkStatusLabel;
+    private DefaultTableModel benchmarkHistoryTableModel;
+    private JComboBox<String> compareBaselineCombo;
+    private JComboBox<String> compareTargetCombo;
+    private JLabel verdictLabel;
+    private JLabel compFpsLabel;
+    private JLabel compP1LowLabel;
+    private JLabel compMsptLabel;
+    private JLabel compP95MsptLabel;
+    private JTextArea compCaveatsArea;
+    private JCheckBox pregenChunksCheck;
+    private JCheckBox useCustomAnchorCheck;
+    private JTextField anchorXField;
+    private JTextField anchorYField;
+    private JTextField anchorZField;
+
     public DashboardWindow() {
         super("Modlens — Performance & Diagnostic Studio");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -269,7 +293,10 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         // Tab 2: CPU Profiler & Hotspots
         mainTabs.addTab("CPU Profiler & Hotspots", createProfilerTab());
 
-        // Tab 3: Live Telemetry with Sorting and Unit Filters
+        // Tab 3: Repeatable Benchmarks & A/B Comparison
+        mainTabs.addTab("Repeatable Benchmarks", createBenchmarkTab());
+
+        // Tab 4: Live Telemetry with Sorting and Unit Filters
         mainTabs.addTab("Live Telemetry Stream", createTelemetryTab());
 
         // Tab 3: Installed Mods
@@ -1045,6 +1072,393 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         }
     }
 
+    private JPanel createBenchmarkTab() {
+        JPanel panel = new JPanel(new BorderLayout(0, 10));
+        panel.setBorder(new EmptyBorder(10, 10, 10, 10));
+
+        // Top Controls Panel
+        JPanel controlsCard = new JPanel(new BorderLayout(10, 8));
+        controlsCard.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(new Color(60, 65, 75)),
+                new EmptyBorder(10, 12, 10, 12)
+        ));
+        controlsCard.setBackground(new Color(30, 33, 40));
+
+        // Controls Grid: Scenario + Durations + Start/Cancel Buttons
+        JPanel inputGrid = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 5));
+        inputGrid.setOpaque(false);
+
+        inputGrid.add(new JLabel("Scenario:"));
+        scenarioCombo = new JComboBox<>(com.modlens.core.benchmark.BenchmarkScenario.values());
+        scenarioCombo.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
+                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                if (value instanceof com.modlens.core.benchmark.BenchmarkScenario sc) {
+                    setText(sc.getDisplayName());
+                }
+                return this;
+            }
+        });
+        inputGrid.add(scenarioCombo);
+
+        inputGrid.add(new JLabel("Warm-up:"));
+        warmupField = new JTextField("5", 3);
+        inputGrid.add(warmupField);
+        inputGrid.add(new JLabel("sec"));
+
+        inputGrid.add(new JLabel("Duration:"));
+        durationField = new JTextField("30", 3);
+        inputGrid.add(durationField);
+        inputGrid.add(new JLabel("sec"));
+
+        startBenchmarkButton = new JButton("Start Benchmark");
+        startBenchmarkButton.setBackground(new Color(40, 140, 60));
+        startBenchmarkButton.setForeground(Color.WHITE);
+        startBenchmarkButton.addActionListener(e -> triggerStartBenchmark());
+        inputGrid.add(startBenchmarkButton);
+
+        cancelBenchmarkButton = new JButton("Cancel");
+        cancelBenchmarkButton.setBackground(new Color(150, 45, 45));
+        cancelBenchmarkButton.setForeground(Color.WHITE);
+        cancelBenchmarkButton.setEnabled(false);
+        cancelBenchmarkButton.addActionListener(e -> triggerCancelBenchmark());
+        inputGrid.add(cancelBenchmarkButton);
+
+        // Options Row: Pre-generation toggle & Custom Anchor inputs
+        JPanel optionsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 2));
+        optionsRow.setOpaque(false);
+
+        pregenChunksCheck = new JCheckBox("Pre-generate corridor chunks during warm-up (Recommended for reusing worlds)", true);
+        optionsRow.add(pregenChunksCheck);
+
+        useCustomAnchorCheck = new JCheckBox("Fixed Anchor Coordinates (X, Y, Z):", false);
+        optionsRow.add(useCustomAnchorCheck);
+
+        anchorXField = new JTextField("0", 4);
+        anchorYField = new JTextField("100", 3);
+        anchorZField = new JTextField("0", 4);
+        anchorXField.setEnabled(false);
+        anchorYField.setEnabled(false);
+        anchorZField.setEnabled(false);
+
+        useCustomAnchorCheck.addActionListener(e -> {
+            boolean enabled = useCustomAnchorCheck.isSelected();
+            anchorXField.setEnabled(enabled);
+            anchorYField.setEnabled(enabled);
+            anchorZField.setEnabled(enabled);
+        });
+
+        optionsRow.add(anchorXField);
+        optionsRow.add(anchorYField);
+        optionsRow.add(anchorZField);
+
+        JPanel controlsHeader = new JPanel(new GridLayout(2, 1, 0, 4));
+        controlsHeader.setOpaque(false);
+        controlsHeader.add(inputGrid);
+        controlsHeader.add(optionsRow);
+
+        controlsCard.add(controlsHeader, BorderLayout.NORTH);
+
+        // Progress Section
+        JPanel progressPanel = new JPanel(new BorderLayout(5, 5));
+        progressPanel.setOpaque(false);
+        benchmarkStatusLabel = new JLabel("Status: Idle — Select a scenario and click Start Benchmark");
+        benchmarkStatusLabel.setFont(new Font("Segoe UI", Font.BOLD, 12));
+        benchmarkStatusLabel.setForeground(Color.LIGHT_GRAY);
+
+        benchmarkProgressBar = new JProgressBar(0, 100);
+        benchmarkProgressBar.setStringPainted(true);
+        benchmarkProgressBar.setString("Ready");
+
+        progressPanel.add(benchmarkStatusLabel, BorderLayout.NORTH);
+        progressPanel.add(benchmarkProgressBar, BorderLayout.CENTER);
+        controlsCard.add(progressPanel, BorderLayout.SOUTH);
+
+        panel.add(controlsCard, BorderLayout.NORTH);
+
+        // Center Split: Left = Benchmark History Table, Right = A/B Comparison Studio
+        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
+        splitPane.setDividerLocation(520);
+        splitPane.setContinuousLayout(true);
+
+        // Left Panel: Benchmark History
+        JPanel historyPanel = new JPanel(new BorderLayout(0, 5));
+        JLabel historyTitle = new JLabel("Benchmark History (Recorded Runs)");
+        historyTitle.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        historyTitle.setForeground(new Color(88, 166, 255));
+        historyPanel.add(historyTitle, BorderLayout.NORTH);
+
+        benchmarkHistoryTableModel = new DefaultTableModel(new String[]{
+                "ID", "Name", "Scenario", "Avg FPS", "1% Low", "Avg MSPT", "p95 MSPT"
+        }, 0) {
+            @Override
+            public boolean isCellEditable(int row, int col) { return false; }
+        };
+        JTable historyTable = new JTable(benchmarkHistoryTableModel);
+        historyTable.setRowHeight(24);
+        historyTable.setFillsViewportHeight(true);
+        historyPanel.add(new JScrollPane(historyTable), BorderLayout.CENTER);
+
+        splitPane.setLeftComponent(historyPanel);
+
+        // Right Panel: A/B Comparison Studio
+        JPanel compPanel = new JPanel(new BorderLayout(0, 8));
+        compPanel.setBorder(new EmptyBorder(0, 8, 0, 0));
+
+        JLabel compTitle = new JLabel("A/B Comparative Studio (Before vs After)");
+        compTitle.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        compTitle.setForeground(new Color(88, 166, 255));
+
+        JPanel compSelectors = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        compSelectors.add(new JLabel("Baseline (Run A):"));
+        compareBaselineCombo = new JComboBox<>();
+        compSelectors.add(compareBaselineCombo);
+
+        compSelectors.add(new JLabel("Target (Run B):"));
+        compareTargetCombo = new JComboBox<>();
+        compSelectors.add(compareTargetCombo);
+
+        JButton runCompareBtn = new JButton("Compare Runs");
+        runCompareBtn.setBackground(new Color(45, 95, 160));
+        runCompareBtn.setForeground(Color.WHITE);
+        runCompareBtn.addActionListener(e -> executeComparison());
+        compSelectors.add(runCompareBtn);
+
+        JPanel compTop = new JPanel(new BorderLayout(0, 4));
+        compTop.add(compTitle, BorderLayout.NORTH);
+        compTop.add(compSelectors, BorderLayout.CENTER);
+        compPanel.add(compTop, BorderLayout.NORTH);
+
+        // Comparison Content: Verdict Banner + Comparison Metric Cards + Caveats
+        JPanel compContent = new JPanel(new BorderLayout(0, 8));
+
+        verdictLabel = new JLabel("Select two benchmark runs above and click 'Compare Runs'", SwingConstants.CENTER);
+        verdictLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        verdictLabel.setOpaque(true);
+        verdictLabel.setBackground(new Color(40, 45, 55));
+        verdictLabel.setBorder(new EmptyBorder(8, 8, 8, 8));
+        compContent.add(verdictLabel, BorderLayout.NORTH);
+
+        JPanel compCardsGrid = new JPanel(new GridLayout(2, 2, 8, 8));
+        compFpsLabel = new JLabel("---", SwingConstants.CENTER);
+        compFpsLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
+        compCardsGrid.add(createCard("AVERAGE FPS DELTA", compFpsLabel, "Comparison vs Baseline"));
+
+        compP1LowLabel = new JLabel("---", SwingConstants.CENTER);
+        compP1LowLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
+        compCardsGrid.add(createCard("1% LOW FPS DELTA", compP1LowLabel, "Visual Stutter Reduction"));
+
+        compMsptLabel = new JLabel("---", SwingConstants.CENTER);
+        compMsptLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
+        compCardsGrid.add(createCard("AVERAGE MSPT DELTA", compMsptLabel, "Server Tick Duration"));
+
+        compP95MsptLabel = new JLabel("---", SwingConstants.CENTER);
+        compP95MsptLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
+        compCardsGrid.add(createCard("95th % MSPT DELTA", compP95MsptLabel, "Tick Spike Reduction"));
+
+        compContent.add(compCardsGrid, BorderLayout.CENTER);
+
+        JPanel caveatsPanel = new JPanel(new BorderLayout(0, 4));
+        JLabel caveatsHeader = new JLabel("Statistical Caveats & Limitations:");
+        caveatsHeader.setFont(new Font("Segoe UI", Font.BOLD, 11));
+        caveatsPanel.add(caveatsHeader, BorderLayout.NORTH);
+
+        compCaveatsArea = new JTextArea("No comparison executed yet.");
+        compCaveatsArea.setEditable(false);
+        compCaveatsArea.setLineWrap(true);
+        compCaveatsArea.setWrapStyleWord(true);
+        compCaveatsArea.setBackground(new Color(25, 27, 33));
+        compCaveatsArea.setForeground(Color.LIGHT_GRAY);
+        compCaveatsArea.setBorder(new EmptyBorder(6, 6, 6, 6));
+        caveatsPanel.add(new JScrollPane(compCaveatsArea), BorderLayout.CENTER);
+
+        compContent.add(caveatsPanel, BorderLayout.SOUTH);
+        compPanel.add(compContent, BorderLayout.CENTER);
+
+        splitPane.setRightComponent(compPanel);
+
+        panel.add(splitPane, BorderLayout.CENTER);
+        return panel;
+    }
+
+
+
+    private void triggerStartBenchmark() {
+        if (client == null || !client.isOpen()) {
+            JOptionPane.showMessageDialog(this, "Minecraft is not connected. Launch Minecraft first.", "Not Connected", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        com.modlens.core.benchmark.BenchmarkScenario scenario = (com.modlens.core.benchmark.BenchmarkScenario) scenarioCombo.getSelectedItem();
+        int warmup = 5;
+        int duration = 30;
+        try {
+            warmup = Integer.parseInt(warmupField.getText().trim());
+            duration = Integer.parseInt(durationField.getText().trim());
+        } catch (NumberFormatException ignored) {}
+
+        Double customX = null;
+        Double customY = null;
+        Double customZ = null;
+        if (useCustomAnchorCheck != null && useCustomAnchorCheck.isSelected()) {
+            try {
+                customX = Double.parseDouble(anchorXField.getText().trim());
+                customY = Double.parseDouble(anchorYField.getText().trim());
+                customZ = Double.parseDouble(anchorZField.getText().trim());
+            } catch (NumberFormatException ignored) {}
+        }
+
+        boolean pregen = pregenChunksCheck != null && pregenChunksCheck.isSelected();
+
+        com.modlens.core.benchmark.BenchmarkConfig config = new com.modlens.core.benchmark.BenchmarkConfig(
+                null,
+                scenario.getDisplayName(),
+                scenario,
+                warmup,
+                duration,
+                350.0,
+                pregen,
+                customX,
+                customY,
+                customZ,
+                0.0f,
+                0.0f
+        );
+
+        client.startBenchmark(config);
+        startBenchmarkButton.setEnabled(false);
+        cancelBenchmarkButton.setEnabled(true);
+        benchmarkStatusLabel.setText("Starting benchmark...");
+        benchmarkProgressBar.setValue(0);
+        benchmarkProgressBar.setString("Initializing...");
+    }
+
+    private void triggerCancelBenchmark() {
+        if (client != null && client.isOpen()) {
+            client.cancelBenchmark();
+        }
+        startBenchmarkButton.setEnabled(true);
+        cancelBenchmarkButton.setEnabled(false);
+        benchmarkStatusLabel.setText("Status: Cancelled");
+        benchmarkProgressBar.setString("Cancelled");
+    }
+
+    private void updateBenchmarkProgress(com.modlens.core.benchmark.BenchmarkProgressPayload progress) {
+        if (progress == null) return;
+        benchmarkProgressBar.setValue((int) progress.progressPercentage());
+
+        if (progress.state() == com.modlens.core.benchmark.BenchmarkProgressPayload.BenchmarkState.WARMING_UP) {
+            benchmarkStatusLabel.setText(String.format("Status: Warming Up JIT & Caches (%d / %ds) | Current FPS: %.0f | MSPT: %.1f ms",
+                    progress.elapsedSec(), progress.totalSec(), progress.currentFps(), progress.currentMspt()));
+            benchmarkProgressBar.setString(String.format("Warming Up (%d%%)", (int) progress.progressPercentage()));
+            startBenchmarkButton.setEnabled(false);
+            cancelBenchmarkButton.setEnabled(true);
+        } else if (progress.state() == com.modlens.core.benchmark.BenchmarkProgressPayload.BenchmarkState.MEASURING) {
+            benchmarkStatusLabel.setText(String.format("Status: Measuring Benchmark (%d / %ds) | Current FPS: %.0f | MSPT: %.1f ms",
+                    progress.elapsedSec(), progress.totalSec(), progress.currentFps(), progress.currentMspt()));
+            benchmarkProgressBar.setString(String.format("Measuring (%d%%)", (int) progress.progressPercentage()));
+            startBenchmarkButton.setEnabled(false);
+            cancelBenchmarkButton.setEnabled(true);
+        } else if (progress.state() == com.modlens.core.benchmark.BenchmarkProgressPayload.BenchmarkState.COMPLETED) {
+            benchmarkStatusLabel.setText("Status: Benchmark Completed! Results added to history.");
+            benchmarkProgressBar.setValue(100);
+            benchmarkProgressBar.setString("Completed (100%)");
+            startBenchmarkButton.setEnabled(true);
+            cancelBenchmarkButton.setEnabled(false);
+        } else if (progress.state() == com.modlens.core.benchmark.BenchmarkProgressPayload.BenchmarkState.CANCELLED) {
+            benchmarkStatusLabel.setText("Status: Benchmark Cancelled");
+            benchmarkProgressBar.setString("Cancelled");
+            startBenchmarkButton.setEnabled(true);
+            cancelBenchmarkButton.setEnabled(false);
+        }
+    }
+
+    private void addBenchmarkResult(com.modlens.core.benchmark.BenchmarkResult result) {
+        if (result == null) return;
+        recordedBenchmarks.add(result);
+
+        benchmarkHistoryTableModel.addRow(new Object[]{
+                result.benchmarkId(),
+                result.testName(),
+                result.scenario().name(),
+                String.format("%.1f", result.avgFps()),
+                String.format("%.1f", result.p1LowFps()),
+                String.format("%.1f ms", result.avgMspt()),
+                String.format("%.1f ms", result.p95Mspt())
+        });
+
+        String itemLabel = String.format("#%s: %s (%.0f FPS)", result.benchmarkId(), result.testName(), result.avgFps());
+        compareBaselineCombo.addItem(itemLabel);
+        compareTargetCombo.addItem(itemLabel);
+
+        // Switch to the Benchmarks tab
+        mainTabs.setSelectedIndex(3);
+
+        // Auto-select baseline and target if at least 2 runs exist
+        if (recordedBenchmarks.size() >= 2) {
+            compareBaselineCombo.setSelectedIndex(recordedBenchmarks.size() - 2);
+            compareTargetCombo.setSelectedIndex(recordedBenchmarks.size() - 1);
+            executeComparison();
+        }
+    }
+
+    private void executeComparison() {
+        int idxA = compareBaselineCombo.getSelectedIndex();
+        int idxB = compareTargetCombo.getSelectedIndex();
+        if (idxA < 0 || idxB < 0 || idxA >= recordedBenchmarks.size() || idxB >= recordedBenchmarks.size()) {
+            return;
+        }
+
+        com.modlens.core.benchmark.BenchmarkResult runA = recordedBenchmarks.get(idxA);
+        com.modlens.core.benchmark.BenchmarkResult runB = recordedBenchmarks.get(idxB);
+
+        com.modlens.core.benchmark.BenchmarkComparison comp = com.modlens.core.benchmark.BenchmarkComparison.compare(runA, runB);
+
+        // Update Verdict
+        verdictLabel.setText("VERDICT: " + comp.verdict().getLabel().toUpperCase());
+        if (comp.verdict().isPositive()) {
+            verdictLabel.setBackground(new Color(25, 90, 40));
+            verdictLabel.setForeground(Color.WHITE);
+        } else if (comp.verdict() == com.modlens.core.benchmark.BenchmarkComparison.ComparisonVerdict.NEGLIGIBLE_CHANGE) {
+            verdictLabel.setBackground(new Color(60, 65, 75));
+            verdictLabel.setForeground(Color.LIGHT_GRAY);
+        } else {
+            verdictLabel.setBackground(new Color(130, 35, 35));
+            verdictLabel.setForeground(Color.WHITE);
+        }
+
+        // Update Metric Cards
+        String fpsSign = comp.fpsDelta() >= 0 ? "+" : "";
+        compFpsLabel.setText(String.format("%.1f -> %.1f (%s%.1f%%)", runA.avgFps(), runB.avgFps(), fpsSign, comp.fpsPercentDelta()));
+        compFpsLabel.setForeground(comp.fpsDelta() >= 0 ? new Color(60, 200, 90) : new Color(240, 80, 80));
+
+        String p1LowSign = comp.p1LowDelta() >= 0 ? "+" : "";
+        compP1LowLabel.setText(String.format("%.1f -> %.1f (%s%.1f%%)", runA.p1LowFps(), runB.p1LowFps(), p1LowSign, comp.p1LowPercentDelta()));
+        compP1LowLabel.setForeground(comp.p1LowDelta() >= 0 ? new Color(60, 200, 90) : new Color(240, 80, 80));
+
+        String msptSign = comp.msptDelta() >= 0 ? "+" : "";
+        compMsptLabel.setText(String.format("%.1f -> %.1f ms (%s%.1f%%)", runA.avgMspt(), runB.avgMspt(), msptSign, comp.msptPercentDelta()));
+        // For MSPT, lower is better!
+        compMsptLabel.setForeground(comp.msptDelta() <= 0 ? new Color(60, 200, 90) : new Color(240, 80, 80));
+
+        String p95Sign = comp.p95MsptDelta() >= 0 ? "+" : "";
+        compP95MsptLabel.setText(String.format("%.1f -> %.1f ms (%s%.1f ms)", runA.p95Mspt(), runB.p95Mspt(), p95Sign, comp.p95MsptDelta()));
+        compP95MsptLabel.setForeground(comp.p95MsptDelta() <= 0 ? new Color(60, 200, 90) : new Color(240, 80, 80));
+
+        // Caveats
+        if (comp.caveats().isEmpty()) {
+            compCaveatsArea.setText("Directly comparable: Both runs executed under the same scenario (" + runA.scenario().getDisplayName() + ") and world seed (" + runA.worldSeed() + ").");
+            compCaveatsArea.setForeground(new Color(60, 200, 90));
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (String c : comp.caveats()) {
+                sb.append("• ").append(c).append("\n");
+            }
+            compCaveatsArea.setText(sb.toString().trim());
+            compCaveatsArea.setForeground(new Color(230, 180, 50));
+        }
+    }
+
     private JPanel createProfilerTab() {
         JPanel panel = new JPanel(new BorderLayout(0, 10));
         panel.setBorder(new EmptyBorder(10, 10, 10, 10));
@@ -1354,6 +1768,16 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             updateStartupUI(report);
             runDiagnostics();
         });
+    }
+
+    @Override
+    public void onBenchmarkProgress(com.modlens.core.benchmark.BenchmarkProgressPayload progress) {
+        SwingUtilities.invokeLater(() -> updateBenchmarkProgress(progress));
+    }
+
+    @Override
+    public void onBenchmarkResult(com.modlens.core.benchmark.BenchmarkResult result) {
+        SwingUtilities.invokeLater(() -> addBenchmarkResult(result));
     }
 
     @Override

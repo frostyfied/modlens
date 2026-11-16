@@ -64,6 +64,14 @@ public class ModlensClient extends WebSocketClient {
                 com.modlens.core.startup.StartupReport report =
                         JsonCodec.fromJson(protoMsg.payloadJson(), com.modlens.core.startup.StartupReport.class);
                 listener.onStartupReportReceived(report);
+            } else if (protoMsg.type() == MessageType.BENCHMARK_PROGRESS) {
+                com.modlens.core.benchmark.BenchmarkProgressPayload progress =
+                        JsonCodec.fromJson(protoMsg.payloadJson(), com.modlens.core.benchmark.BenchmarkProgressPayload.class);
+                listener.onBenchmarkProgress(progress);
+            } else if (protoMsg.type() == MessageType.BENCHMARK_RESULT) {
+                com.modlens.core.benchmark.BenchmarkResult result =
+                        JsonCodec.fromJson(protoMsg.payloadJson(), com.modlens.core.benchmark.BenchmarkResult.class);
+                listener.onBenchmarkResult(result);
             }
         } catch (Exception e) {
             listener.onError(e);
@@ -97,6 +105,26 @@ public class ModlensClient extends WebSocketClient {
         if (!isOpen() || !authenticated) return;
         ProtocolMessage msg = ProtocolMessage.create(
                 MessageType.STOP_RECORDING,
+                "desktop-ctl",
+                "{}"
+        );
+        send(JsonCodec.toJson(msg));
+    }
+
+    public void startBenchmark(com.modlens.core.benchmark.BenchmarkConfig config) {
+        if (!isOpen() || !authenticated) return;
+        ProtocolMessage msg = ProtocolMessage.create(
+                MessageType.START_BENCHMARK,
+                "desktop-ctl",
+                JsonCodec.toJson(config)
+        );
+        send(JsonCodec.toJson(msg));
+    }
+
+    public void cancelBenchmark() {
+        if (!isOpen() || !authenticated) return;
+        ProtocolMessage msg = ProtocolMessage.create(
+                MessageType.CANCEL_BENCHMARK,
                 "desktop-ctl",
                 "{}"
         );

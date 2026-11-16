@@ -187,5 +187,30 @@ This document tracks significant technical and architectural choices made for Mo
   - Accurately attributes slow startup without requiring custom bytecode transformer agents.
   - Near-zero overhead during startup.
 
+---
+
+## ADR 012: Repeatable Benchmarking & A/B Statistical Comparison
+
+- **Date:** 2026-11-16
+- **Status:** Accepted
+- **Context:**
+  Observational performance monitoring cannot reliably determine if a mod or configuration change improved performance, because player movement, viewing angles, and spontaneous game events vary wildly between sessions. True A/B performance verification requires automated, repeatable tests.
+- **Decision:**
+  - Implement automated scenario runners in `:neoforge`:
+    - `FLIGHT_WAYPOINT`: Automatically navigates player/camera position smoothly along a fixed 3D vector, guaranteeing identical chunk mesh loading and GPU draw calls across repeated runs.
+    - `IDLE_STATIONARY`: Locks camera position and rotation for stationary simulation testing.
+    - Fixed Anchor & Deterministic Orientation: Standardizes start location and locks camera to North (yaw 0.0°) and level pitch (0.0°). Automatically saves and restores original player position upon completion or cancellation.
+    - Pre-flight Corridor Generation Option: Allows pre-generating chunks along the flight corridor during warmup, guaranteeing that repeated runs test identical chunk loading rather than terrain generation.
+    - Weather & Lighting Normalization: Sets noon time (`6000L`) and clears weather during tests.
+  - Use a high-precision dual-clock timer (`System.nanoTime()` + tick counter) with an initial 5-second warm-up phase to eliminate JVM JIT compile hitches.
+  - Compute percentiles including 1% Lows and 0.1% Lows (stutters) alongside average FPS and MSPT percentiles (p50/p95/p99).
+  - Implement a pure domain comparison engine (`BenchmarkComparison`) in `:core` that calculates percentage deltas, checks scenario and seed comparability, and assigns objective improvement or regression verdicts.
+- **Consequences:**
+  - Users can objectively measure whether an optimization mod, shader pack, or config adjustment helped or hurt performance.
+  - Automated flight eliminates human movement inconsistency.
+  - Works safely in any world without altering blocks or saving corrupt state.
+
+
+
 
 

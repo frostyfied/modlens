@@ -59,6 +59,8 @@ class EndToEndTelemetryTest {
             CompletableFuture<RecordingStatusPayload> recordingActiveFuture = new CompletableFuture<>();
             CompletableFuture<ProfilingReport> reportFuture = new CompletableFuture<>();
             CompletableFuture<com.modlens.core.startup.StartupReport> startupFuture = new CompletableFuture<>();
+            CompletableFuture<com.modlens.core.benchmark.BenchmarkProgressPayload> benchmarkProgressFuture = new CompletableFuture<>();
+            CompletableFuture<com.modlens.core.benchmark.BenchmarkResult> benchmarkResultFuture = new CompletableFuture<>();
 
             // 3. Connect client using server's auth token
             URI serverUri = new URI("ws://127.0.0.1:" + port);
@@ -97,11 +99,23 @@ class EndToEndTelemetryTest {
                 }
 
                 @Override
+                public void onBenchmarkProgress(com.modlens.core.benchmark.BenchmarkProgressPayload progress) {
+                    benchmarkProgressFuture.complete(progress);
+                }
+
+                @Override
+                public void onBenchmarkResult(com.modlens.core.benchmark.BenchmarkResult result) {
+                    benchmarkResultFuture.complete(result);
+                }
+
+                @Override
                 public void onError(Throwable throwable) {
                     authFuture.completeExceptionally(throwable);
                     telemetryFuture.completeExceptionally(throwable);
                     reportFuture.completeExceptionally(throwable);
                     startupFuture.completeExceptionally(throwable);
+                    benchmarkProgressFuture.completeExceptionally(throwable);
+                    benchmarkResultFuture.completeExceptionally(throwable);
                 }
             });
 
@@ -185,6 +199,41 @@ class EndToEndTelemetryTest {
             assertEquals(34000L, receivedStartupReport.totalBootDurationMs());
             assertEquals(1, receivedStartupReport.phases().size());
             assertEquals(1, receivedStartupReport.modContributions().size());
+
+            // 11. Assert benchmark progress and result IPC messaging
+            com.modlens.core.benchmark.BenchmarkProgressPayload testProgress = new com.modlens.core.benchmark.BenchmarkProgressPayload(
+                    "bench-1",
+                    com.modlens.core.benchmark.BenchmarkProgressPayload.BenchmarkState.MEASURING,
+                    12, 30, 40.0, 75.0, 18.2
+            );
+            server.broadcastTelemetry(com.modlens.core.protocol.ProtocolMessage.create(
+                    com.modlens.core.protocol.MessageType.BENCHMARK_PROGRESS,
+                    server.getSessionId(),
+                    com.modlens.core.protocol.JsonCodec.toJson(testProgress)
+            ));
+            com.modlens.core.benchmark.BenchmarkProgressPayload receivedProgress = benchmarkProgressFuture.get(5, TimeUnit.SECONDS);
+            assertNotNull(receivedProgress);
+            assertEquals("bench-1", receivedProgress.benchmarkId());
+            assertEquals(75.0, receivedProgress.currentFps());
+
+            com.modlens.core.benchmark.BenchmarkResult testBenchResult = new com.modlens.core.benchmark.BenchmarkResult(
+                    "bench-1", "Test Flight", com.modlens.core.benchmark.BenchmarkScenario.FLIGHT_WAYPOINT,
+                    1000L, 30000L, 600, 2250,
+                    75.0, 45.0, 90.0, 60.0, 50.0, 40.0,
+                    25.0, 23.0, 35.0, 40.0, 45.0,
+                    1800L * 1024 * 1024, 1400L * 1024 * 1024,
+                    0, 450,
+                    "123456", "minecraft:overworld", "0, 80, 0", 2, List.of("modlens", "neoforge")
+            );
+            server.broadcastTelemetry(com.modlens.core.protocol.ProtocolMessage.create(
+                    com.modlens.core.protocol.MessageType.BENCHMARK_RESULT,
+                    server.getSessionId(),
+                    com.modlens.core.protocol.JsonCodec.toJson(testBenchResult)
+            ));
+            com.modlens.core.benchmark.BenchmarkResult receivedBenchResult = benchmarkResultFuture.get(5, TimeUnit.SECONDS);
+            assertNotNull(receivedBenchResult);
+            assertEquals(75.0, receivedBenchResult.avgFps());
+            assertEquals(50.0, receivedBenchResult.p1LowFps());
 
             client.close();
         } finally {

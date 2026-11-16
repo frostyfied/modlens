@@ -96,6 +96,18 @@ The desktop application automatically discovers the running Minecraft session, a
    - Lifecycle phase waterfall breakdown (JVM Bootstrap, Mod Construction, Common Setup, Client Reload, Main Menu Ready).
    - Ranked mod CPU contribution table during boot.
 
+### 8. Running Repeatable Benchmarks & A/B Comparisons
+1. In the desktop app, navigate to the **"Repeatable Benchmarks"** tab.
+2. Select a scenario from the dropdown:
+   - **Automated Waypoint Flight (30s):** The mod smoothly flies the player camera along a fixed 3D trajectory at an exact North orientation (`0.0° yaw`, `0.0° pitch`).
+   - **Stationary Simulation Baseline (30s):** Evaluates baseline tick rhythm and mob/machinery ticking at an exact anchor.
+   - **World-Gen Stress (45s):** Pre-generates chunks to measure terrain generation speed.
+3. Configure 1:1 reproducibility options:
+   - Check **Pre-generate corridor chunks during warm-up** if reusing the same test world (guarantees both runs test chunk loading/rendering rather than fresh terrain generation).
+   - Optionally specify fixed **Custom Anchor Coordinates** (or let it anchor to your current position). Modlens automatically saves your location and teleports you back when the test finishes.
+4. Click **Start Benchmark**. Modlens sets the weather to clear and time of day to noon, completes the 5s warm-up, and records for 30s.
+5. In the **A/B Comparative Studio** on the right, select **Run A (Baseline)** and **Run B (Target)** and click **Compare Runs** to inspect the performance delta, percentage gains/losses, and statistical verdict.
+
 ---
 
 ## Roadmap
@@ -106,6 +118,7 @@ The desktop application automatically discovers the running Minecraft session, a
 - **Phase 3 (Completed):** Diagnostic Findings & Recommendation Engine — Deterministic analysis rules (`ServerTickLagRule`, `ClientFrametimeDropRule`, `MemoryPressureAndGcRule`, `ModHotspotDominanceRule`), evidence attribution, confidence scoring, actionable recommendations with verification steps, and interactive findings inspector.
 - **Phase 4 (Completed):** Chunk and World-Generation Diagnostics — Separates new chunk generation (`isNewChunk()`) from storage reads, tracks disk save counts (`ChunkDataEvent.Save`), monitors chunk worker queue backlog (`ServerChunkCache.getPendingTasksCount()`), and diagnoses worker queue saturation via `WorldGenAndChunkRule`.
 - **Phase 4.5 (Completed):** Minecraft Startup & Loading Time Diagnostics — Automatic process launch detection, lifecycle phase timing, boot JFR CPU attribution for slowest startup mods, and diagnostic rule `StartupDelayRule`.
-- **Phase 5 (Next):** Repeatable Benchmarks & Scenarios — Isolated benchmark test worlds/scenarios, repeatable runs, variance reporting, and before/after performance comparison.
+- **Phase 5 (Completed):** Repeatable Benchmarks & Scenarios — Automated waypoint flight navigation, stationary simulation baseline, 1% low stutter analysis, and A/B comparison studio with statistical verdicts.
+- **Phase 6 (Next):** Product Expansion & Persistence — Session history storage (SQLite), report export, beginner/advanced view toggles, and multi-loader preparation.
 
 For full specifications, refer to [ARCHITECTURE.md](file:///D:/Projects/modlens/docs/ARCHITECTURE.md) and [PROJECT_PLAN.md](file:///D:/Projects/modlens/docs/PROJECT_PLAN.md).

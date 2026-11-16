@@ -203,4 +203,33 @@ Modlens measures and attributes Minecraft initialization time from process spawn
 6. **`StartupDelayRule` in `:core`:**
    - Evaluates total boot duration against a 45-second threshold and isolates mods consuming > 18% of boot CPU samples.
 
+---
+
+## 9. Repeatable Benchmarks & Comparative Diagnostics Subsystem
+
+Modlens provides automated, reproducible benchmarks to support objective A/B performance evaluations:
+
+1. **Standardized Scenarios:**
+   - `IDLE_STATIONARY`: Locks camera orientation and player coordinates to evaluate baseline tick rhythm and render overhead without movement bias.
+   - `FLIGHT_WAYPOINT`: Automatically interpolates player/camera position smoothly along a fixed 3D trajectory at a constant rate, ensuring identical view frustums, chunk loading, and draw calls across repeated runs.
+   - `WORLD_GEN_STRESS`: Pre-generates chunk radii to test world generation and worker thread saturation.
+   - `MANUAL_FREEPLAY`: Timed recording of player-driven gameplay.
+2. **Dual-Clock & Warm-up Gate:**
+   - **Warm-up Window (5s):** Discards initial JVM JIT compilation hitches and asset baking.
+   - **Measurement Window (30s):** Samples render FPS and server tick duration (MSPT) with high precision (`System.nanoTime()`), recording both wall-clock elapsed time and actual server tick counts.
+3. **Percentile & Stutter Analysis:**
+   - Computes Average FPS, 5% low FPS, 1% low FPS (average of worst 1% frames), and 0.1% low FPS (stutter detection).
+   - Computes MSPT percentiles: p50 (median), p95, p99, and peak.
+4. **A/B Comparison Engine (`BenchmarkComparison`):**
+   - Evaluates two selected runs (`Baseline` vs `Target`).
+   - Computes absolute and percentage deltas for FPS, 1% lows, MSPT, and heap usage.
+   - Assigns a statistical verdict (`SIGNIFICANT_IMPROVEMENT`, `MODERATE_IMPROVEMENT`, `NEGLIGIBLE_CHANGE`, `MODERATE_REGRESSION`, `SIGNIFICANT_REGRESSION`).
+   - Validates comparability, warning if scenarios or world seeds differ.
+5. **1:1 Strict Reproducibility Guards:**
+   - **Fixed Anchor & Player Restore:** Snaps view to deterministic North (0.0° yaw) and level horizon (0.0° pitch) at an exact anchor. Automatically saves and restores player position upon test completion or cancellation.
+   - **Corridor Pre-Generation Option:** Pre-loads all chunks along the flight corridor during warmup, guaranteeing repeated runs test chunk loading/rendering rather than fresh terrain generation.
+   - **Weather & Time Normalization:** Normalizes time of day to noon (`6000L`) and clears rain/thunder for identical lighting.
+
+
+
 

@@ -42,6 +42,7 @@ public class ModlensMod {
     private ModlensLocalServer localServer;
     private TelemetryWorker telemetryWorker;
     private com.modlens.neoforge.profiler.JfrController jfrController;
+    private com.modlens.neoforge.benchmark.BenchmarkRunner benchmarkRunner;
 
     public ModlensMod(IEventBus modEventBus, ModContainer modContainer) {
         String modVersion = modContainer.getModInfo().getVersion().toString();
@@ -121,11 +122,19 @@ public class ModlensMod {
         this.localServer.setStartupTracker(startupTracker);
         this.startupTracker.setLocalServer(localServer);
 
+        // Initialize Repeatable Benchmark runner
+        this.benchmarkRunner = new com.modlens.neoforge.benchmark.BenchmarkRunner(localServer);
+        this.localServer.setBenchmarkRunner(benchmarkRunner);
+        NeoForge.EVENT_BUS.register(benchmarkRunner);
+
         // Ensure clean server shutdown on JVM termination
         Runtime.getRuntime().addShutdownHook(new Thread(this::shutdown, "Modlens-Shutdown-Hook"));
     }
 
     private void shutdown() {
+        if (benchmarkRunner != null) {
+            benchmarkRunner.cancelBenchmark();
+        }
         if (jfrController != null) {
             jfrController.shutdown();
         }

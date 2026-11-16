@@ -41,6 +41,7 @@ public class ModlensLocalServer extends WebSocketServer {
     private volatile boolean isRunning = false;
     private com.modlens.neoforge.profiler.JfrController jfrController;
     private com.modlens.neoforge.startup.StartupTracker startupTracker;
+    private com.modlens.neoforge.benchmark.BenchmarkRunner benchmarkRunner;
 
     public void setJfrController(com.modlens.neoforge.profiler.JfrController jfrController) {
         this.jfrController = jfrController;
@@ -48,6 +49,10 @@ public class ModlensLocalServer extends WebSocketServer {
 
     public void setStartupTracker(com.modlens.neoforge.startup.StartupTracker startupTracker) {
         this.startupTracker = startupTracker;
+    }
+
+    public void setBenchmarkRunner(com.modlens.neoforge.benchmark.BenchmarkRunner benchmarkRunner) {
+        this.benchmarkRunner = benchmarkRunner;
     }
 
     public ModlensLocalServer(Path gameDir, EnvironmentInfo environmentInfo) {
@@ -150,6 +155,12 @@ public class ModlensLocalServer extends WebSocketServer {
                     JsonCodec.toJson(jfrController.getStatus())
             );
             conn.send(JsonCodec.toJson(statusMsg));
+        } else if (msg.type() == MessageType.START_BENCHMARK && benchmarkRunner != null) {
+            com.modlens.core.benchmark.BenchmarkConfig config =
+                    JsonCodec.fromJson(msg.payloadJson(), com.modlens.core.benchmark.BenchmarkConfig.class);
+            benchmarkRunner.startBenchmark(config);
+        } else if (msg.type() == MessageType.CANCEL_BENCHMARK && benchmarkRunner != null) {
+            benchmarkRunner.cancelBenchmark();
         }
     }
 

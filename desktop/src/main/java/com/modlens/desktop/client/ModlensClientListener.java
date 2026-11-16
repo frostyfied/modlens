@@ -22,5 +22,9 @@ public interface ModlensClientListener {
 
     void onStartupReportReceived(com.modlens.core.startup.StartupReport report);
 
+    void onBenchmarkProgress(com.modlens.core.benchmark.BenchmarkProgressPayload progress);
+
+    void onBenchmarkResult(com.modlens.core.benchmark.BenchmarkResult result);
+
     void onError(Throwable throwable);
 }
