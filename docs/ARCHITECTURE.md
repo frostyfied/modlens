@@ -158,4 +158,21 @@ Modlens translates telemetry time-series and JFR profiling data into actionable 
 ### 6.3 Ranking and Presentation
 Findings are strictly ordered by `Severity` descending, followed by `Confidence` descending. In the Desktop UI, an interactive "Diagnostic Findings" tab displays findings cards alongside an inspector pane with plain-language explanations, evidence tables, and verification guides. Clean sessions produce zero false-positive findings.
 
+---
+
+## 7. Chunk and World-Generation Subsystem
+
+Modlens isolates the distinct stages of chunk lifecycle to prevent ambiguous "chunk lag" diagnosis:
+
+1. **New Generation vs Storage Reads:**
+   - Listens to `ChunkEvent.Load` on the logical server.
+   - Evaluates `event.isNewChunk()`:
+     - `true`: Brand-new chunk generated for the first time (`CHUNK_GEN_COUNT`).
+     - `false`: Existing chunk loaded from region storage (`CHUNK_LOAD_COUNT`).
+2. **Disk Serialization and Saving:**
+   - Listens to `ChunkDataEvent.Save` on the logical server to measure chunk write frequency and detect disk I/O bottlenecks (`CHUNK_SAVE_COUNT`).
+3. **Worker Thread Saturation:**
+   - Interrogates `ServerChunkCache.getPendingTasksCount()` on server ticks to monitor the worker thread queue backlog (`CHUNK_PENDING_TASKS`).
+   - Queue backlogs over 35–50 indicate asynchronous generation worker starvation that cascades into tick loop delays.
+
 

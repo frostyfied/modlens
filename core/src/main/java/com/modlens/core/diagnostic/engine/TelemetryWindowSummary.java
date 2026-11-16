@@ -33,6 +33,11 @@ public record TelemetryWindowSummary(
 
         int latestLoadedChunks,
         int latestEntityCount,
+        int generatedChunkCount,
+        int loadedFromStorageChunkCount,
+        int savedChunkCount,
+        int maxPendingTasks,
+        int latestPendingTasks,
         long windowStartEpochMs,
         long windowEndEpochMs
 ) {
@@ -40,7 +45,7 @@ public record TelemetryWindowSummary(
             0, 0, 0, 0, 0, 0,
             0, 0, 0, 0, 0,
             0, 0, 0, 0,
-            0, 0, 0, 0
+            0, 0, 0, 0, 0, 0, 0, 0, 0
     );
 
     /**
@@ -57,6 +62,11 @@ public record TelemetryWindowSummary(
         long maxHeap = 0;
         int chunks = 0;
         int entities = 0;
+        int genChunks = 0;
+        int diskLoadedChunks = 0;
+        int savedChunks = 0;
+        int maxTasks = 0;
+        int latestTasks = 0;
         long startMs = Long.MAX_VALUE;
         long endMs = Long.MIN_VALUE;
 
@@ -77,6 +87,16 @@ public record TelemetryWindowSummary(
                 chunks = (int) s.value();
             } else if (s.type() == MetricType.ENTITY_COUNT) {
                 entities = (int) s.value();
+            } else if (s.type() == MetricType.CHUNK_GEN_COUNT) {
+                genChunks += (int) s.value();
+            } else if (s.type() == MetricType.CHUNK_LOAD_COUNT) {
+                diskLoadedChunks += (int) s.value();
+            } else if (s.type() == MetricType.CHUNK_SAVE_COUNT) {
+                savedChunks += (int) s.value();
+            } else if (s.type() == MetricType.CHUNK_PENDING_TASKS) {
+                int tasks = (int) s.value();
+                latestTasks = tasks;
+                if (tasks > maxTasks) maxTasks = tasks;
             }
         }
 
@@ -127,7 +147,9 @@ public record TelemetryWindowSummary(
                 tickTimes.size(), avgMspt, minMspt, maxMspt, p95Mspt, p99Mspt,
                 fpsValues.size(), avgFps, minFps, maxFps, p5Fps,
                 avgHeap, peakHeap, maxHeap, utilPct,
-                chunks, entities, startMs, endMs
+                chunks, entities,
+                genChunks, diskLoadedChunks, savedChunks, maxTasks, latestTasks,
+                startMs, endMs
         );
     }
 

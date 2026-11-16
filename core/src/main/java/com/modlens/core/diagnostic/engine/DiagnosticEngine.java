@@ -5,6 +5,7 @@ import com.modlens.core.diagnostic.rule.DiagnosticRule;
 import com.modlens.core.diagnostic.rule.MemoryPressureAndGcRule;
 import com.modlens.core.diagnostic.rule.ModHotspotDominanceRule;
 import com.modlens.core.diagnostic.rule.ServerTickLagRule;
+import com.modlens.core.diagnostic.rule.WorldGenAndChunkRule;
 import com.modlens.core.model.DiagnosticFinding;
 
 import java.util.ArrayList;
@@ -34,6 +35,7 @@ public class DiagnosticEngine {
         engine.registerRule(new ClientFrametimeDropRule());
         engine.registerRule(new MemoryPressureAndGcRule());
         engine.registerRule(new ModHotspotDominanceRule());
+        engine.registerRule(new WorldGenAndChunkRule());
         return engine;
     }
 

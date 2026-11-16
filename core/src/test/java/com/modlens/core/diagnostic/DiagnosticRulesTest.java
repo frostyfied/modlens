@@ -208,6 +208,63 @@ class DiagnosticRulesTest {
     }
 
     @Test
+    void testWorldGenQueueSaturationRule() {
+        List<MetricSample> samples = new ArrayList<>();
+        long now = 1000L;
+        for (int i = 0; i < 5; i++) {
+            samples.add(new MetricSample(MetricType.TICK_TIME_MS, 58.0, now++));
+        }
+        samples.add(new MetricSample(MetricType.CHUNK_PENDING_TASKS, 65, now++));
+        samples.add(new MetricSample(MetricType.CHUNK_GEN_COUNT, 22, now++));
+        samples.add(new MetricSample(MetricType.CHUNK_LOAD_COUNT, 5, now++));
+
+        AnalysisContext context = new AnalysisContext(
+                TelemetryWindowSummary.fromSamples(samples),
+                null,
+                List.of(),
+                now
+        );
+
+        com.modlens.core.diagnostic.rule.WorldGenAndChunkRule rule = new com.modlens.core.diagnostic.rule.WorldGenAndChunkRule();
+        Optional<DiagnosticFinding> findingOpt = rule.evaluate(context);
+
+        assertTrue(findingOpt.isPresent());
+        DiagnosticFinding finding = findingOpt.get();
+        assertEquals(com.modlens.core.model.DiagnosticCategory.WORLD_GEN, finding.category());
+        assertEquals(Severity.HIGH, finding.severity());
+        assertEquals(Confidence.HIGH, finding.confidence());
+        assertTrue(finding.title().contains("Queue Saturation"));
+        assertFalse(finding.evidence().isEmpty());
+    }
+
+    @Test
+    void testChunkSaveDiskOverheadRule() {
+        List<MetricSample> samples = new ArrayList<>();
+        long now = 1000L;
+        for (int i = 0; i < 5; i++) {
+            samples.add(new MetricSample(MetricType.TICK_TIME_MS, 54.0, now++));
+        }
+        samples.add(new MetricSample(MetricType.CHUNK_SAVE_COUNT, 45, now++));
+
+        AnalysisContext context = new AnalysisContext(
+                TelemetryWindowSummary.fromSamples(samples),
+                null,
+                List.of(),
+                now
+        );
+
+        com.modlens.core.diagnostic.rule.WorldGenAndChunkRule rule = new com.modlens.core.diagnostic.rule.WorldGenAndChunkRule();
+        Optional<DiagnosticFinding> findingOpt = rule.evaluate(context);
+
+        assertTrue(findingOpt.isPresent());
+        DiagnosticFinding finding = findingOpt.get();
+        assertEquals(com.modlens.core.model.DiagnosticCategory.WORLD_GEN, finding.category());
+        assertEquals(Severity.MEDIUM, finding.severity());
+        assertEquals(Confidence.HIGH, finding.confidence());
+        assertTrue(finding.title().contains("Disk I/O Overhead"));
+    }
+
+    @Test
     void testHealthySessionProducesZeroFindings() {
         List<MetricSample> samples = new ArrayList<>();
         long now = 1000L;

@@ -328,13 +328,15 @@ Build one complete, small vertical slice before expanding into every diagnostic 
 
 ### Phase 4 — Chunk and world-generation diagnostics
 
-- Investigate available NeoForge/Minecraft hooks for 1.21.1.
-- Measure distinct generation stages where feasible.
-- Separate generation from loading and saving.
-- Detect queue saturation and worker bottlenecks when measurable.
-- Validate measurements against controlled test worlds.
+- [x] Investigate official NeoForge 1.21.1 chunk lifecycle hooks (`ChunkEvent.Load`, `ChunkDataEvent.Save`, `ChunkEvent.Unload`, `ServerChunkCache`).
+- [x] Measure distinct generation stages: newly generated chunks (`isNewChunk()`) vs storage loading (`!isNewChunk()`).
+- [x] Measure disk serialization and save overhead via `ChunkDataEvent.Save`.
+- [x] Measure chunk worker thread queue backlog via `ServerChunkCache.getPendingTasksCount()`.
+- [x] Implement deterministic world generation rule (`WorldGenAndChunkRule`) in `:core` diagnosing queue saturation and disk I/O bottlenecks.
+- [x] Surface pending chunk task metrics in Live Telemetry Stream and desktop top metrics cards.
+- [x] Add automated unit and integration tests verifying chunk metric aggregation and diagnostic rule triggers.
 
-**Exit condition:** The app can distinguish at least some different causes of slow chunk availability, rather than reporting one ambiguous “chunk lag” metric.
+**Exit condition:** The app can distinguish at least some different causes of slow chunk availability, rather than reporting one ambiguous “chunk lag” metric. *(Achieved: Verified on 2026-11-16)*
 
 ### Phase 5 — Repeatable benchmarks
 

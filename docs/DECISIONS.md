@@ -150,4 +150,21 @@ This document tracks significant technical and architectural choices made for Mo
   - Recommendations are verifiable and safe, empowering users to test whether their changes actually helped.
   - Healthy sessions produce zero false-positive findings.
 
+---
+
+## ADR 010: Distinct Chunk Lifecycle Event Hooks & Worker Queue Monitoring
+
+- **Date:** 2026-11-16
+- **Status:** Accepted
+- **Context:**
+  "Chunk lag" is one of the most ambiguous performance complaints in Minecraft modpacks. It conflates four distinct phenomena: 1) fresh terrain and structure generation, 2) disk loading of previously explored chunks, 3) NBT serialization and saving to storage, and 4) asynchronous worker thread pool saturation. Treating these as a single metric prevents users from fixing the actual bottleneck.
+- **Decision:**
+  - Hook into `ChunkEvent.Load` and evaluate `event.isNewChunk()` on the server to separate new world generation from disk reads.
+  - Hook into `ChunkDataEvent.Save` to track disk write frequency.
+  - Interrogate `ServerChunkCache.getPendingTasksCount()` on server tick to directly measure asynchronous worker queue backlog.
+  - Implement `WorldGenAndChunkRule` in `:core` to diagnose whether bottlenecks stem from worker queue exhaustion or disk I/O flush latency.
+- **Consequences:**
+  - Users receive distinct, actionable advice (e.g. pre-generating with Chunky for new generation vs moving to an SSD or adjusting auto-save for disk writes).
+  - Measurement is non-invasive and incurs near-zero overhead by tracking atomic event counters.
+
 

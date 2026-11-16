@@ -1196,6 +1196,11 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
                     heapBar.setMaximum((int) maxMb);
                 } else if (sample.type() == MetricType.LOADED_CHUNKS) {
                     worldValueLabel.setText("Chunks: " + (int) sample.value());
+                } else if (sample.type() == MetricType.CHUNK_PENDING_TASKS) {
+                    int tasks = (int) sample.value();
+                    if (tasks > 0) {
+                        worldValueLabel.setText("Tasks: " + tasks + " | " + worldValueLabel.getText());
+                    }
                 }
             }
 

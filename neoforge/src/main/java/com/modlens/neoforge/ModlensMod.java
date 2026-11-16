@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import com.modlens.core.buffer.TelemetryBuffer;
 import com.modlens.core.model.EnvironmentInfo;
 import com.modlens.core.model.ModInfo;
+import com.modlens.neoforge.collector.ChunkPerformanceCollector;
 import com.modlens.neoforge.collector.ClientPerformanceCollector;
 import com.modlens.neoforge.collector.JvmPerformanceCollector;
 import com.modlens.neoforge.collector.ServerPerformanceCollector;
@@ -78,7 +79,11 @@ public class ModlensMod {
         ServerPerformanceCollector serverCollector = new ServerPerformanceCollector(telemetryBuffer);
         NeoForge.EVENT_BUS.register(serverCollector);
 
-        // 6. Register client-specific collector if running on physical client
+        // 6. Register chunk and world-generation performance collector
+        ChunkPerformanceCollector chunkCollector = new ChunkPerformanceCollector(telemetryBuffer);
+        NeoForge.EVENT_BUS.register(chunkCollector);
+
+        // 7. Register client-specific collector if running on physical client
         if (FMLEnvironment.dist == Dist.CLIENT) {
             ClientPerformanceCollector clientCollector = new ClientPerformanceCollector(telemetryBuffer);
             NeoForge.EVENT_BUS.register(clientCollector);

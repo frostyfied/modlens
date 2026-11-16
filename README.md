@@ -94,6 +94,7 @@ The desktop application automatically discovers the running Minecraft session, a
 - **Phase 1 (Completed):** Telemetry & Local Communication — Non-blocking `TelemetryBuffer`, game-loop metric collectors (MSPT, TPS, FPS, JVM heap, chunks, entities), authenticated localhost WebSocket IPC, and standalone `:desktop` dashboard.
 - **Phase 2 (Completed):** Profiling Foundation — Controlled Java Flight Recorder (JFR) capture, native parser in `:core`, class-to-mod attribution (`ModAttributor`), and interactive profiler dashboard.
 - **Phase 3 (Completed):** Diagnostic Findings & Recommendation Engine — Deterministic analysis rules (`ServerTickLagRule`, `ClientFrametimeDropRule`, `MemoryPressureAndGcRule`, `ModHotspotDominanceRule`), evidence attribution, confidence scoring, actionable recommendations with verification steps, and interactive findings inspector.
-- **Phase 4 (Next):** Chunk and World-Generation Diagnostics — Generation stage timing, chunk loading vs generation distinction, worker queue saturation detection.
+- **Phase 4 (Completed):** Chunk and World-Generation Diagnostics — Separates new chunk generation (`isNewChunk()`) from storage reads, tracks disk save counts (`ChunkDataEvent.Save`), monitors chunk worker queue backlog (`ServerChunkCache.getPendingTasksCount()`), and diagnoses worker queue saturation via `WorldGenAndChunkRule`.
+- **Phase 5 (Next):** Repeatable Benchmarks & Scenarios — Isolated benchmark test worlds/scenarios, repeatable runs, variance reporting, and before/after performance comparison.
 
 For full specifications, refer to [ARCHITECTURE.md](file:///D:/Projects/modlens/docs/ARCHITECTURE.md) and [PROJECT_PLAN.md](file:///D:/Projects/modlens/docs/PROJECT_PLAN.md).

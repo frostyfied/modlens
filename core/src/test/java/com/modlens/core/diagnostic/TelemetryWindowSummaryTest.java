@@ -45,6 +45,12 @@ class TelemetryWindowSummaryTest {
         samples.add(new MetricSample(MetricType.HEAP_MAX_BYTES, maxBytes, now++));
         samples.add(new MetricSample(MetricType.HEAP_USED_BYTES, usedBytes, now++));
 
+        // Chunk samples
+        samples.add(new MetricSample(MetricType.CHUNK_GEN_COUNT, 12, now++));
+        samples.add(new MetricSample(MetricType.CHUNK_LOAD_COUNT, 45, now++));
+        samples.add(new MetricSample(MetricType.CHUNK_SAVE_COUNT, 8, now++));
+        samples.add(new MetricSample(MetricType.CHUNK_PENDING_TASKS, 25, now++));
+
         TelemetryWindowSummary summary = TelemetryWindowSummary.fromSamples(samples);
 
         assertEquals(10, summary.tickSampleCount());
@@ -61,5 +67,11 @@ class TelemetryWindowSummaryTest {
         assertEquals(maxBytes, summary.latestHeapMaxBytes());
         assertEquals(usedBytes, summary.avgHeapUsedBytes());
         assertEquals(75.0, summary.heapUtilizationPercent(), 0.1);
+
+        assertEquals(12, summary.generatedChunkCount());
+        assertEquals(45, summary.loadedFromStorageChunkCount());
+        assertEquals(8, summary.savedChunkCount());
+        assertEquals(25, summary.maxPendingTasks());
+        assertEquals(25, summary.latestPendingTasks());
     }
 }
