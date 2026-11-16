@@ -138,3 +138,24 @@ Modlens integrates the native Java Flight Recorder (JFR) engine directly within 
      - Third-party mods: Matched against installed mod identifiers and package naming heuristics.
    - Marks hotspots as `isModCode` (true for third-party mods, false for vanilla/engine) to help users immediately isolate modded bottlenecks from engine overhead.
 
+---
+
+## 6. Deterministic Diagnostic Rules & Recommendation Engine
+
+Modlens translates telemetry time-series and JFR profiling data into actionable diagnostic findings using an explainable, deterministic rules engine in `:core`:
+
+### 6.1 Diagnostic Data Models
+- **`DiagnosticFinding`:** Encapsulates an identified issue, categorized by domain (`SERVER_TICK`, `CLIENT_FRAMETIME`, `MEMORY_AND_GC`, `MOD_HOTSPOT`, `WORLD_GEN`), ranked by `Severity` (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, `INFO`) and `Confidence` (`HIGH`, `MEDIUM`, `LOW`).
+- **`DiagnosticEvidence`:** Key/value measurements comparing observed values against thresholds or targets (e.g. `Average MSPT: 72.4 ms (Threshold: 50.0 ms)`).
+- **`DiagnosticRecommendation`:** Structured advice including immediate action, technical explanation, step-by-step verification instructions, and known limitations.
+
+### 6.2 Analysis Rules
+1. **`ServerTickLagRule`:** Evaluates tick durations and 95th percentile MSPT (`p95Mspt`). When tick times exceed the 50ms (20 TPS) budget, correlates against active JFR profiling reports to attribute the primary CPU consumer mod.
+2. **`ClientFrametimeDropRule`:** Evaluates frame rate and 5th percentile lows (`p5Fps`) to detect rendering stutters and low average FPS (< 40 FPS). Correlates with client renderer methods if profiled.
+3. **`MemoryPressureAndGcRule`:** Evaluates heap occupancy percentage against max configured RAM (`-Xmx`) and evaluates JFR GC pause events for stop-the-world hitches exceeding 100 ms.
+4. **`ModHotspotDominanceRule`:** Analyzes JFR CPU sampling breakdown to detect any third-party mod monopolizing > 18% of total CPU execution time.
+
+### 6.3 Ranking and Presentation
+Findings are strictly ordered by `Severity` descending, followed by `Confidence` descending. In the Desktop UI, an interactive "Diagnostic Findings" tab displays findings cards alongside an inspector pane with plain-language explanations, evidence tables, and verification guides. Clean sessions produce zero false-positive findings.
+
+

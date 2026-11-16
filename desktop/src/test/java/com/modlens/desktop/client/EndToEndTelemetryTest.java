@@ -150,6 +150,18 @@ class EndToEndTelemetryTest {
             assertNotNull(report.topHotspots());
             assertNotNull(report.samplesByMod());
 
+            // 9. Assert diagnostic engine evaluates session cleanly
+            com.modlens.core.diagnostic.engine.TelemetryWindowSummary summary =
+                    com.modlens.core.diagnostic.engine.TelemetryWindowSummary.fromSamples(receivedBatch.samples());
+            com.modlens.core.diagnostic.engine.AnalysisContext context =
+                    new com.modlens.core.diagnostic.engine.AnalysisContext(summary, report, receivedEnv.installedMods(), System.currentTimeMillis());
+            com.modlens.core.diagnostic.engine.DiagnosticEngine engine =
+                    com.modlens.core.diagnostic.engine.DiagnosticEngine.createDefault();
+            List<com.modlens.core.model.DiagnosticFinding> findings = engine.analyze(context);
+            assertNotNull(findings);
+            // Healthy session (15.2 ms MSPT, 60 FPS) should produce no false positive findings
+            assertTrue(findings.isEmpty());
+
             client.close();
         } finally {
             jfrController.shutdown();

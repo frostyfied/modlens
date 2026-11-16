@@ -314,13 +314,17 @@ Build one complete, small vertical slice before expanding into every diagnostic 
 
 ### Phase 3 — First diagnostic findings
 
-- Implement basic frame-time and tick analysis where supported.
-- Add GC and memory findings.
-- Map profiled classes to mod ownership where possible.
-- Show confidence and evidence.
-- Add safe, explainable recommendations.
+- [x] Implement deterministic server tick analysis (`ServerTickLagRule`) detecting MSPT > 50ms and correlating with mod hotspots.
+- [x] Implement client frame-time analysis (`ClientFrametimeDropRule`) evaluating FPS, 5th percentile lows, and render stutters.
+- [x] Implement memory pressure and GC diagnostics (`MemoryPressureAndGcRule`) evaluating heap saturation (>85%) and pause durations (>100ms).
+- [x] Implement mod CPU dominance diagnostics (`ModHotspotDominanceRule`) detecting third-party mods monopolizing >18% of CPU time.
+- [x] Map profiled classes to mod ownership with explicit confidence levels (`HIGH`, `MEDIUM`, `LOW`).
+- [x] Provide concrete supporting evidence cards (measured value vs target budget).
+- [x] Add actionable, explainable recommendations with step-by-step verification instructions and caveats.
+- [x] Build interactive "Diagnostic Findings" tab in `:desktop` with card renderer, category filters, and detail inspector.
+- [x] Add automated unit and integration tests covering rules, statistical summaries, ranking, and zero false positives on clean runs.
 
-**Exit condition:** The app can produce at least one defensible finding from a real test session.
+**Exit condition:** The app can produce at least one defensible finding from a real test session. *(Achieved: Verified end-to-end on 2026-11-16)*
 
 ### Phase 4 — Chunk and world-generation diagnostics
 

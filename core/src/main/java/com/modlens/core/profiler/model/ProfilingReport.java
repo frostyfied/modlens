@@ -38,4 +38,32 @@ public record ProfilingReport(
         gcPauses = gcPauses == null ? Collections.emptyList() : List.copyOf(gcPauses);
         samplesByMod = samplesByMod == null ? Collections.emptyMap() : Map.copyOf(samplesByMod);
     }
+
+    /**
+     * Calculates the longest individual GC pause captured in this session.
+     */
+    public double longestGcPauseMs() {
+        double max = 0.0;
+        for (GcPauseEvent pause : gcPauses) {
+            if (pause.durationMs() > max) {
+                max = pause.durationMs();
+            }
+        }
+        return max;
+    }
+
+    /**
+     * Returns the percentage of CPU execution samples attributed to each mod.
+     */
+    public Map<String, Double> modPercentages() {
+        if (totalExecutionSamples <= 0 || samplesByMod.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, Double> map = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, Long> entry : samplesByMod.entrySet()) {
+            double pct = (entry.getValue() / (double) totalExecutionSamples) * 100.0;
+            map.put(entry.getKey(), pct);
+        }
+        return map;
+    }
 }

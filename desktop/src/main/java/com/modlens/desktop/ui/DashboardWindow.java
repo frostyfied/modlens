@@ -1,9 +1,18 @@
 package com.modlens.desktop.ui;
 
+import com.modlens.core.diagnostic.engine.AnalysisContext;
+import com.modlens.core.diagnostic.engine.DiagnosticEngine;
+import com.modlens.core.diagnostic.engine.TelemetryWindowSummary;
+import com.modlens.core.model.Confidence;
+import com.modlens.core.model.DiagnosticCategory;
+import com.modlens.core.model.DiagnosticEvidence;
+import com.modlens.core.model.DiagnosticFinding;
+import com.modlens.core.model.DiagnosticRecommendation;
 import com.modlens.core.model.EnvironmentInfo;
 import com.modlens.core.model.MetricSample;
 import com.modlens.core.model.MetricType;
 import com.modlens.core.model.ModInfo;
+import com.modlens.core.model.Severity;
 import com.modlens.core.model.TelemetryBatch;
 import com.modlens.core.profiler.model.ExecutionHotspot;
 import com.modlens.core.profiler.model.ProfilingReport;
@@ -21,7 +30,10 @@ import javax.swing.table.TableRowSorter;
 import java.awt.*;
 import java.net.URI;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -83,6 +95,33 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
 
     private ModlensClient client;
     private InstanceDiscovery.DiscoveredSession currentSession;
+
+    // Diagnostic Engine & Findings Tab
+    private final DiagnosticEngine diagnosticEngine = DiagnosticEngine.createDefault();
+    private final List<MetricSample> accumulatedTelemetry = Collections.synchronizedList(new ArrayList<>());
+    private volatile ProfilingReport latestProfilingReport = null;
+    private List<ModInfo> currentMods = new ArrayList<>();
+    private final List<DiagnosticFinding> allFindings = new ArrayList<>();
+
+    private DefaultListModel<DiagnosticFinding> findingsListModel;
+    private JList<DiagnosticFinding> findingsList;
+    private JLabel findingsStatusLabel;
+    private JButton runDiagnosticsBtn;
+    private JComboBox<String> findingsFilterCombo;
+
+    // Finding Inspector components
+    private CardLayout detailCardLayout;
+    private JPanel detailCardsContainer;
+    private JLabel detailTitleLabel;
+    private JLabel detailCategoryBadge;
+    private JLabel detailSeverityBadge;
+    private JLabel detailConfidenceBadge;
+    private JLabel detailModBadge;
+    private JTextArea detailExplanationArea;
+    private DefaultTableModel evidenceTableModel;
+    private JTextArea recActionArea;
+    private JTextArea recVerifyArea;
+    private JTextArea recNotesArea;
 
     public DashboardWindow() {
         super("Modlens — Performance & Diagnostic Studio");
@@ -209,11 +248,14 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     private JTabbedPane createTabsPanel() {
         mainTabs = new JTabbedPane();
 
-        // Tab 1: Live Telemetry with Sorting and Unit Filters
-        mainTabs.addTab("Live Telemetry Stream", createTelemetryTab());
+        // Tab 0: Diagnostic Findings
+        mainTabs.addTab("Diagnostic Findings", createFindingsTab());
 
-        // Tab 2: CPU Profiler & Hotspots
+        // Tab 1: CPU Profiler & Hotspots
         mainTabs.addTab("CPU Profiler & Hotspots", createProfilerTab());
+
+        // Tab 2: Live Telemetry with Sorting and Unit Filters
+        mainTabs.addTab("Live Telemetry Stream", createTelemetryTab());
 
         // Tab 3: Installed Mods
         JPanel modsPanel = new JPanel(new BorderLayout(5, 5));
@@ -251,6 +293,392 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         mainTabs.addTab("Session Metadata", new JScrollPane(sessionDetailsArea));
 
         return mainTabs;
+    }
+
+    /**
+     * Builds the Diagnostic Findings tab with findings card list and inspector.
+     */
+    private JPanel createFindingsTab() {
+        JPanel panel = new JPanel(new BorderLayout(0, 8));
+        panel.setBorder(new EmptyBorder(8, 8, 8, 8));
+
+        // Top Control Bar
+        JPanel topBar = new JPanel(new BorderLayout(10, 5));
+        topBar.setBorder(BorderFactory.createCompoundBorder(
+                new LineBorder(new Color(60, 63, 65), 1, true),
+                new EmptyBorder(6, 10, 6, 10)
+        ));
+
+        JPanel leftActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        runDiagnosticsBtn = new JButton("Run Diagnostic Analysis");
+        runDiagnosticsBtn.setFont(new Font("Segoe UI", Font.BOLD, 12));
+        runDiagnosticsBtn.setForeground(new Color(88, 166, 255));
+        runDiagnosticsBtn.setEnabled(false);
+        runDiagnosticsBtn.addActionListener(e -> runDiagnostics());
+        leftActions.add(runDiagnosticsBtn);
+
+        leftActions.add(new JLabel("Filter:"));
+        findingsFilterCombo = new JComboBox<>(new String[]{"All Findings", "Critical & High Only", "Mod-Attributed Only"});
+        findingsFilterCombo.addActionListener(e -> applyFindingsFilter(findingsFilterCombo.getSelectedIndex()));
+        leftActions.add(findingsFilterCombo);
+
+        findingsStatusLabel = new JLabel("Click 'Run Diagnostic Analysis' to evaluate session metrics.");
+        findingsStatusLabel.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        findingsStatusLabel.setForeground(Color.GRAY);
+
+        topBar.add(leftActions, BorderLayout.WEST);
+        topBar.add(findingsStatusLabel, BorderLayout.EAST);
+        panel.add(topBar, BorderLayout.NORTH);
+
+        // Center Split Pane
+        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
+        splitPane.setDividerLocation(380);
+        splitPane.setContinuousLayout(true);
+
+        // Left: Findings List
+        findingsListModel = new DefaultListModel<>();
+        findingsList = new JList<>(findingsListModel);
+        findingsList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        findingsList.setCellRenderer(new FindingCardRenderer());
+        findingsList.addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                showFindingDetail(findingsList.getSelectedValue());
+            }
+        });
+
+        JPanel leftListPanel = new JPanel(new BorderLayout());
+        leftListPanel.setBorder(new LineBorder(new Color(50, 53, 55), 1, true));
+        leftListPanel.add(new JScrollPane(findingsList), BorderLayout.CENTER);
+        splitPane.setLeftComponent(leftListPanel);
+
+        // Right: Finding Detail / Inspector Container
+        detailCardLayout = new CardLayout();
+        detailCardsContainer = new JPanel(detailCardLayout);
+
+        // Card 0: Empty
+        JPanel emptyPanel = new JPanel(new GridBagLayout());
+        JLabel emptyLabel = new JLabel("<html><center><h3 style='color:#58a6ff;'>Modlens Diagnostic Inspector</h3><p style='color:gray;'>Select a finding on the left to inspect root causes, measured evidence, and actionable recommendations.<br>Or click <b>Run Diagnostic Analysis</b> to re-evaluate the session.</p></center></html>");
+        emptyPanel.add(emptyLabel);
+        detailCardsContainer.add(emptyPanel, "EMPTY");
+
+        // Card 1: Detail
+        detailCardsContainer.add(createFindingDetailPanel(), "DETAIL");
+
+        detailCardLayout.show(detailCardsContainer, "EMPTY");
+        splitPane.setRightComponent(detailCardsContainer);
+
+        panel.add(splitPane, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JScrollPane createFindingDetailPanel() {
+        JPanel panel = new JPanel();
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.setBorder(new EmptyBorder(12, 14, 12, 14));
+
+        // Header: Title & Badges
+        detailTitleLabel = new JLabel("Finding Title");
+        detailTitleLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
+        detailTitleLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(detailTitleLabel);
+        panel.add(Box.createVerticalStrut(6));
+
+        JPanel badgesPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        badgesPanel.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        detailSeverityBadge = createBadge("CRITICAL", new Color(180, 40, 40));
+        detailConfidenceBadge = createBadge("HIGH CONFIDENCE", new Color(40, 110, 180));
+        detailCategoryBadge = createBadge("Server Tick", new Color(70, 73, 75));
+        detailModBadge = createBadge("Mod: unknown", new Color(130, 80, 220));
+
+        badgesPanel.add(detailSeverityBadge);
+        badgesPanel.add(detailConfidenceBadge);
+        badgesPanel.add(detailCategoryBadge);
+        badgesPanel.add(detailModBadge);
+        panel.add(badgesPanel);
+        panel.add(Box.createVerticalStrut(14));
+
+        // Explanation Section
+        panel.add(createSectionHeader("WHAT IS HAPPENING"));
+        panel.add(Box.createVerticalStrut(4));
+        detailExplanationArea = new JTextArea();
+        detailExplanationArea.setEditable(false);
+        detailExplanationArea.setLineWrap(true);
+        detailExplanationArea.setWrapStyleWord(true);
+        detailExplanationArea.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        detailExplanationArea.setOpaque(false);
+        detailExplanationArea.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(detailExplanationArea);
+        panel.add(Box.createVerticalStrut(14));
+
+        // Supporting Evidence Table Section
+        panel.add(createSectionHeader("SUPPORTING EVIDENCE & MEASURED VALUES"));
+        panel.add(Box.createVerticalStrut(4));
+
+        evidenceTableModel = new DefaultTableModel(new String[]{"Evidence", "Measured Value", "Threshold / Context"}, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return false;
+            }
+        };
+        JTable evidenceTable = new JTable(evidenceTableModel);
+        evidenceTable.setFillsViewportHeight(true);
+        evidenceTable.setRowHeight(24);
+        JScrollPane evidenceScroll = new JScrollPane(evidenceTable);
+        evidenceScroll.setPreferredSize(new Dimension(500, 120));
+        evidenceScroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, 140));
+        evidenceScroll.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(evidenceScroll);
+        panel.add(Box.createVerticalStrut(14));
+
+        // Recommended Solution Section
+        panel.add(createSectionHeader("RECOMMENDED ACTION"));
+        panel.add(Box.createVerticalStrut(4));
+        recActionArea = new JTextArea();
+        recActionArea.setEditable(false);
+        recActionArea.setLineWrap(true);
+        recActionArea.setWrapStyleWord(true);
+        recActionArea.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        recActionArea.setForeground(new Color(230, 235, 240));
+        recActionArea.setOpaque(false);
+        recActionArea.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(recActionArea);
+        panel.add(Box.createVerticalStrut(12));
+
+        // How to Verify Section
+        panel.add(createSectionHeader("HOW TO VERIFY"));
+        panel.add(Box.createVerticalStrut(4));
+        recVerifyArea = new JTextArea();
+        recVerifyArea.setEditable(false);
+        recVerifyArea.setLineWrap(true);
+        recVerifyArea.setWrapStyleWord(true);
+        recVerifyArea.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        recVerifyArea.setForeground(new Color(170, 215, 255));
+        recVerifyArea.setOpaque(false);
+        recVerifyArea.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(recVerifyArea);
+        panel.add(Box.createVerticalStrut(12));
+
+        // Limitations & Caveats Section
+        panel.add(createSectionHeader("LIMITATIONS & CAVEATS"));
+        panel.add(Box.createVerticalStrut(4));
+        recNotesArea = new JTextArea();
+        recNotesArea.setEditable(false);
+        recNotesArea.setLineWrap(true);
+        recNotesArea.setWrapStyleWord(true);
+        recNotesArea.setFont(new Font("Segoe UI", Font.PLAIN, 11));
+        recNotesArea.setForeground(Color.GRAY);
+        recNotesArea.setOpaque(false);
+        recNotesArea.setAlignmentX(Component.LEFT_ALIGNMENT);
+        panel.add(recNotesArea);
+
+        JScrollPane outerScroll = new JScrollPane(panel);
+        outerScroll.setBorder(null);
+        return outerScroll;
+    }
+
+    private JLabel createSectionHeader(String title) {
+        JLabel label = new JLabel(title);
+        label.setFont(new Font("Segoe UI", Font.BOLD, 11));
+        label.setForeground(new Color(88, 166, 255));
+        label.setAlignmentX(Component.LEFT_ALIGNMENT);
+        return label;
+    }
+
+    private JLabel createBadge(String text, Color bg) {
+        JLabel label = new JLabel("  " + text + "  ");
+        label.setFont(new Font("Segoe UI", Font.BOLD, 10));
+        label.setOpaque(true);
+        label.setBackground(bg);
+        label.setForeground(Color.WHITE);
+        label.setBorder(new EmptyBorder(3, 6, 3, 6));
+        return label;
+    }
+
+    private void showFindingDetail(DiagnosticFinding finding) {
+        if (finding == null) {
+            detailCardLayout.show(detailCardsContainer, "EMPTY");
+            return;
+        }
+
+        detailTitleLabel.setText(finding.title());
+        detailCategoryBadge.setText("  " + finding.category().getDisplayName() + "  ");
+
+        Color sevColor;
+        switch (finding.severity()) {
+            case CRITICAL -> sevColor = new Color(200, 40, 40);
+            case HIGH -> sevColor = new Color(220, 100, 30);
+            case MEDIUM -> sevColor = new Color(200, 160, 30);
+            default -> sevColor = new Color(50, 120, 180);
+        }
+        detailSeverityBadge.setText("  " + finding.severity().name() + "  ");
+        detailSeverityBadge.setBackground(sevColor);
+
+        detailConfidenceBadge.setText("  " + finding.confidence().name() + " CONFIDENCE  ");
+
+        if (finding.suspectedModId() != null) {
+            String modText = "Suspected Mod: " + finding.suspectedModId();
+            for (ModInfo m : currentMods) {
+                if (m.modId().equalsIgnoreCase(finding.suspectedModId())) {
+                    modText = "Suspected Mod: " + m.displayName() + " (" + m.modId() + ")";
+                    break;
+                }
+            }
+            detailModBadge.setText("  " + modText + "  ");
+            detailModBadge.setVisible(true);
+        } else {
+            detailModBadge.setVisible(false);
+        }
+
+        detailExplanationArea.setText(finding.explanation());
+
+        evidenceTableModel.setRowCount(0);
+        for (DiagnosticEvidence ev : finding.evidence()) {
+            evidenceTableModel.addRow(new Object[]{ev.label(), ev.value(), ev.context()});
+        }
+
+        recActionArea.setText(finding.recommendation().action() + "\n\n" + finding.recommendation().explanation());
+        recVerifyArea.setText(finding.recommendation().verificationStep());
+        recNotesArea.setText(finding.recommendation().limitations());
+
+        detailCardLayout.show(detailCardsContainer, "DETAIL");
+    }
+
+    private void applyFindingsFilter(int filterIndex) {
+        findingsListModel.clear();
+        for (DiagnosticFinding f : allFindings) {
+            if (filterIndex == 1) {
+                if (f.severity() != Severity.CRITICAL && f.severity() != Severity.HIGH) {
+                    continue;
+                }
+            } else if (filterIndex == 2) {
+                if (f.suspectedModId() == null) {
+                    continue;
+                }
+            }
+            findingsListModel.addElement(f);
+        }
+
+        if (!findingsListModel.isEmpty()) {
+            findingsList.setSelectedIndex(0);
+        } else {
+            detailCardLayout.show(detailCardsContainer, "EMPTY");
+        }
+    }
+
+    public void runDiagnostics() {
+        List<MetricSample> samplesSnapshot;
+        synchronized (accumulatedTelemetry) {
+            samplesSnapshot = new ArrayList<>(accumulatedTelemetry);
+        }
+
+        TelemetryWindowSummary summary = TelemetryWindowSummary.fromSamples(samplesSnapshot);
+        AnalysisContext context = new AnalysisContext(
+                summary,
+                latestProfilingReport,
+                currentMods,
+                System.currentTimeMillis()
+        );
+
+        List<DiagnosticFinding> findings = diagnosticEngine.analyze(context);
+
+        SwingUtilities.invokeLater(() -> {
+            allFindings.clear();
+            allFindings.addAll(findings);
+            applyFindingsFilter(findingsFilterCombo != null ? findingsFilterCombo.getSelectedIndex() : 0);
+
+            mainTabs.setTitleAt(0, "Diagnostic Findings" + (findings.isEmpty() ? "" : " (" + findings.size() + ")"));
+
+            if (findings.isEmpty()) {
+                findingsStatusLabel.setText("All systems nominal \u2014 No performance bottlenecks detected.");
+                findingsStatusLabel.setForeground(new Color(60, 200, 90));
+            } else {
+                long criticalCount = findings.stream().filter(f -> f.severity() == Severity.CRITICAL).count();
+                long highCount = findings.stream().filter(f -> f.severity() == Severity.HIGH).count();
+                findingsStatusLabel.setText(String.format("Found %d issue(s) (%d Critical, %d High)",
+                        findings.size(), criticalCount, highCount));
+                findingsStatusLabel.setForeground(criticalCount > 0 ? new Color(240, 80, 80) : new Color(230, 160, 50));
+            }
+        });
+    }
+
+    private static class FindingCardRenderer extends JPanel implements ListCellRenderer<DiagnosticFinding> {
+        private final JLabel titleLabel = new JLabel();
+        private final JLabel categoryLabel = new JLabel();
+        private final JLabel severityBadge = new JLabel();
+        private final JLabel modBadge = new JLabel();
+
+        public FindingCardRenderer() {
+            setLayout(new BorderLayout(5, 4));
+            setBorder(BorderFactory.createCompoundBorder(
+                    new EmptyBorder(4, 6, 4, 6),
+                    BorderFactory.createCompoundBorder(
+                            new LineBorder(new Color(60, 63, 65), 1, true),
+                            new EmptyBorder(8, 10, 8, 10)
+                    )
+            ));
+
+            JPanel topRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            topRow.setOpaque(false);
+            severityBadge.setFont(new Font("Segoe UI", Font.BOLD, 10));
+            severityBadge.setOpaque(true);
+            severityBadge.setForeground(Color.WHITE);
+            severityBadge.setBorder(new EmptyBorder(2, 5, 2, 5));
+
+            modBadge.setFont(new Font("Segoe UI", Font.BOLD, 10));
+            modBadge.setOpaque(true);
+            modBadge.setForeground(Color.WHITE);
+            modBadge.setBackground(new Color(130, 80, 220));
+            modBadge.setBorder(new EmptyBorder(2, 5, 2, 5));
+
+            topRow.add(severityBadge);
+            topRow.add(modBadge);
+
+            titleLabel.setFont(new Font("Segoe UI", Font.BOLD, 12));
+            categoryLabel.setFont(new Font("Segoe UI", Font.ITALIC, 11));
+            categoryLabel.setForeground(Color.GRAY);
+
+            JPanel centerPanel = new JPanel(new GridLayout(2, 1, 0, 2));
+            centerPanel.setOpaque(false);
+            centerPanel.add(titleLabel);
+            centerPanel.add(categoryLabel);
+
+            add(topRow, BorderLayout.NORTH);
+            add(centerPanel, BorderLayout.CENTER);
+        }
+
+        @Override
+        public Component getListCellRendererComponent(JList<? extends DiagnosticFinding> list, DiagnosticFinding value, int index, boolean isSelected, boolean cellHasFocus) {
+            if (value == null) return this;
+
+            titleLabel.setText(value.title());
+            categoryLabel.setText(value.category().getDisplayName() + " \u2022 " + value.confidence().name() + " CONFIDENCE");
+
+            Color sevColor;
+            switch (value.severity()) {
+                case CRITICAL -> sevColor = new Color(190, 40, 40);
+                case HIGH -> sevColor = new Color(210, 95, 25);
+                case MEDIUM -> sevColor = new Color(190, 150, 20);
+                default -> sevColor = new Color(50, 120, 180);
+            }
+            severityBadge.setText(" " + value.severity().name() + " ");
+            severityBadge.setBackground(sevColor);
+
+            if (value.suspectedModId() != null) {
+                modBadge.setText(" Mod: " + value.suspectedModId() + " ");
+                modBadge.setVisible(true);
+            } else {
+                modBadge.setVisible(false);
+            }
+
+            if (isSelected) {
+                setBackground(new Color(45, 55, 75));
+            } else {
+                setBackground(new Color(35, 38, 40));
+            }
+
+            return this;
+        }
     }
 
     /**
@@ -557,9 +985,36 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             // Connect immediately
             connectToSession(currentSession);
         } else {
-            JOptionPane.showMessageDialog(this,
-                    "No active Modlens Minecraft session found.\nEnsure Minecraft 1.21.1 is running with the Modlens mod loaded.",
-                    "Discovery", JOptionPane.INFORMATION_MESSAGE);
+            int choice = JOptionPane.showOptionDialog(this,
+                    "No active Modlens Minecraft session was found automatically.\n" +
+                            "Ensure Minecraft 1.21.1 is running with the Modlens mod loaded.\n\n" +
+                            "Would you like to manually browse for your instance folder or modlens-session.json?",
+                    "Instance Discovery",
+                    JOptionPane.YES_NO_OPTION,
+                    JOptionPane.QUESTION_MESSAGE,
+                    null,
+                    new String[]{"Browse...", "Cancel"},
+                    "Browse...");
+
+            if (choice == 0) {
+                JFileChooser chooser = new JFileChooser();
+                chooser.setDialogTitle("Select Minecraft Instance Folder or modlens-session.json");
+                chooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
+                if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
+                    java.io.File selected = chooser.getSelectedFile();
+                    Optional<InstanceDiscovery.DiscoveredSession> manualOpt = InstanceDiscovery.readSessionFile(selected.toPath());
+                    if (manualOpt.isPresent()) {
+                        this.currentSession = manualOpt.get();
+                        connectButton.setEnabled(true);
+                        connectButton.setText("Connect (PID " + currentSession.pid() + ")");
+                        connectToSession(currentSession);
+                    } else {
+                        JOptionPane.showMessageDialog(this,
+                                "Could not find a valid modlens-session.json in:\n" + selected.getAbsolutePath(),
+                                "Discovery Failed", JOptionPane.ERROR_MESSAGE);
+                    }
+                }
+            }
         }
     }
 
@@ -605,6 +1060,8 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             connectButton.setText("Disconnect");
             connectButton.setEnabled(true);
             startProfilingBtn.setEnabled(true);
+            runDiagnosticsBtn.setEnabled(true);
+            currentMods = env.installedMods();
 
             // Populate Mods Tab
             modsTableModel.setRowCount(0);
@@ -699,11 +1156,22 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
 
             // Switch to the profiler tab so the user sees results immediately
             mainTabs.setSelectedIndex(1);
+
+            // Update diagnostics with the new profiling report
+            latestProfilingReport = report;
+            runDiagnostics();
         });
     }
 
     @Override
     public void onTelemetryBatchReceived(TelemetryBatch batch) {
+        synchronized (accumulatedTelemetry) {
+            accumulatedTelemetry.addAll(batch.samples());
+            if (accumulatedTelemetry.size() > 2000) {
+                accumulatedTelemetry.subList(0, accumulatedTelemetry.size() - 2000).clear();
+            }
+        }
+
         SwingUtilities.invokeLater(() -> {
             String timeStr = timeFormat.format(new Date(batch.batchTimestampEpochMs()));
 
@@ -761,6 +1229,9 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             connectButton.setText(currentSession != null ? "Connect" : "Disconnected");
             startProfilingBtn.setEnabled(false);
             stopProfilingBtn.setEnabled(false);
+            if (runDiagnosticsBtn != null) {
+                runDiagnosticsBtn.setEnabled(false);
+            }
         });
     }
 

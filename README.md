@@ -80,6 +80,12 @@ The desktop application automatically discovers the running Minecraft session, a
 3. Play or perform your test scenario in Minecraft.
 4. Click **Stop & Generate Report**. The app automatically parses the JFR recording, ranks the top CPU hotspot methods, calculates the mod CPU percentage breakdown, and summarizes GC pause impact.
 
+### 6. Inspecting Diagnostic Findings & Recommendations
+1. Navigate to the **"Diagnostic Findings"** tab in the desktop app.
+2. Click **Run Diagnostic Analysis** (or let it automatically evaluate upon completing a profiling run).
+3. The engine evaluates server tick lag, client frame drops, memory pressure/GC pauses, and mod CPU dominance.
+4. Select any finding from the list to view its category, severity, confidence level, supporting evidence card, and step-by-step verification instructions.
+
 ---
 
 ## Roadmap
@@ -87,6 +93,7 @@ The desktop application automatically discovers the running Minecraft session, a
 - **Phase 0 (Completed):** Project Foundation — Multi-module Gradle build, verified NeoForge 1.21.1 setup, pure core domain models, minimal mod entry point, automated unit tests.
 - **Phase 1 (Completed):** Telemetry & Local Communication — Non-blocking `TelemetryBuffer`, game-loop metric collectors (MSPT, TPS, FPS, JVM heap, chunks, entities), authenticated localhost WebSocket IPC, and standalone `:desktop` dashboard.
 - **Phase 2 (Completed):** Profiling Foundation — Controlled Java Flight Recorder (JFR) capture, native parser in `:core`, class-to-mod attribution (`ModAttributor`), and interactive profiler dashboard.
-- **Phase 3 (Next):** Diagnostic Engine — Root-cause attribution, confidence scoring, explainable findings, and actionable recommendations.
+- **Phase 3 (Completed):** Diagnostic Findings & Recommendation Engine — Deterministic analysis rules (`ServerTickLagRule`, `ClientFrametimeDropRule`, `MemoryPressureAndGcRule`, `ModHotspotDominanceRule`), evidence attribution, confidence scoring, actionable recommendations with verification steps, and interactive findings inspector.
+- **Phase 4 (Next):** Chunk and World-Generation Diagnostics — Generation stage timing, chunk loading vs generation distinction, worker queue saturation detection.
 
 For full specifications, refer to [ARCHITECTURE.md](file:///D:/Projects/modlens/docs/ARCHITECTURE.md) and [PROJECT_PLAN.md](file:///D:/Projects/modlens/docs/PROJECT_PLAN.md).

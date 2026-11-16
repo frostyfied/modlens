@@ -128,3 +128,26 @@ This document tracks significant technical and architectural choices made for Mo
   - Extremely low overhead (< 1-2% CPU overhead during profiling).
   - Profiling sessions can be started and stopped on-the-fly directly from the desktop UI.
 
+---
+
+## ADR 009: Deterministic Diagnostic Rules Engine & Evidence Attribution
+
+- **Date:** 2026-11-16
+- **Status:** Accepted
+- **Context:**
+  Modpack players and server administrators need clear, defensible explanations for performance degradation. Simply presenting raw profiler trees or metric logs shifts the analysis burden to the user. An initial diagnostic engine must be deterministic, transparent, and grounded in concrete evidence rather than heuristic guesswork or hallucinated AI claims.
+- **Decision:**
+  - Build a deterministic diagnostic engine (`DiagnosticEngine`) in `:core` evaluating an extensible set of `DiagnosticRule` implementations.
+  - Implement rules for Server Tick Lag (`ServerTickLagRule`), Client Frame Drops (`ClientFrametimeDropRule`), Memory Pressure & GC Pauses (`MemoryPressureAndGcRule`), and Mod CPU Dominance (`ModHotspotDominanceRule`).
+  - Require every `DiagnosticFinding` to provide:
+    1. A short title and plain-language explanation.
+    2. Concrete measured evidence records (`DiagnosticEvidence`) comparing measured values against budgets/thresholds.
+    3. Explicit confidence rating (`HIGH`, `MEDIUM`, `LOW`).
+    4. Actionable recommendations with step-by-step verification steps and known limitations.
+  - Automatically rank findings by severity descending, followed by confidence.
+- **Consequences:**
+  - The analysis logic is pure Java, isolated in `:core`, and 100% testable without Swing or Minecraft dependencies.
+  - Recommendations are verifiable and safe, empowering users to test whether their changes actually helped.
+  - Healthy sessions produce zero false-positive findings.
+
+
