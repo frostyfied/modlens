@@ -54,6 +54,10 @@ dependencies {
     implementation(project(":core"))
     jarJar(project(":core"))
 
+    implementation("org.java-websocket:Java-WebSocket:1.5.7")
+    jarJar("org.java-websocket:Java-WebSocket:1.5.7")
+    "additionalRuntimeClasspath"("org.java-websocket:Java-WebSocket:1.5.7")
+
     testImplementation(platform("org.junit:junit-bom:5.11.4"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

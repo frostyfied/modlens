@@ -1,6 +1,6 @@
 # Modlens
 
-**Modlens** is a performance diagnostic tool and mod for Minecraft that identifies why modpacks experience low FPS, high tick times (MSPT), memory pressure, or world generation lag, and provides actionable, evidence-based recommendations.
+**Modlens** is a performance diagnostic tool and Minecraft mod that identifies why modpacks experience low FPS, high tick times (MSPT), memory pressure, or world generation lag, and provides actionable, evidence-based recommendations.
 
 ---
 
@@ -17,18 +17,21 @@ This repository uses a Gradle multi-module layout configured with Kotlin DSL (`.
 
 ```text
 modlens/
-├── core/                       # Loader-independent domain models and diagnostic interfaces
+├── core/                       # Loader-independent domain models, buffer, & protocol
 │   └── src/
-│       ├── main/java/          # MetricSample, TelemetryBatch, EnvironmentInfo, etc.
-│       └── test/java/          # JUnit 5 unit tests
+│       ├── main/java/          # MetricSample, TelemetryBatch, EnvironmentInfo, TelemetryBuffer, etc.
+│       └── test/java/          # Core unit tests
 ├── neoforge/                   # Minecraft 1.21.1 NeoForge mod integration
 │   └── src/
-│       └── main/
-│           ├── java/           # ModlensMod (@Mod("modlens")) entry point
-│           └── resources/      # neoforge.mods.toml mod metadata
+│       ├── main/java/          # ModlensMod, collectors (Server, Client, JVM), & ModlensLocalServer
+│       └── resources/          # neoforge.mods.toml mod metadata
+├── desktop/                    # Standalone diagnostic desktop application (FlatLaf Dark Theme)
+│   └── src/
+│       ├── main/java/          # ModlensDesktopApp, DashboardWindow, & ModlensClient
+│       └── test/java/          # Desktop & end-to-end telemetry integration tests
 ├── docs/                       # Architecture notes and specifications
-│   ├── ARCHITECTURE.md         # Detailed module and classloading architecture
-│   ├── DECISIONS.md            # Architecture Decision Records (ADRs)
+│   ├── ARCHITECTURE.md         # Detailed module, IPC protocol, and classloading architecture
+│   ├── DECISIONS.md            # Architecture Decision Records (ADRs 001–007)
 │   └── PROJECT_PLAN.md         # Product roadmap and phase specifications
 ├── build.gradle.kts            # Root build script
 ├── settings.gradle.kts         # Multi-module settings and plugin repositories
@@ -41,7 +44,7 @@ modlens/
 ## Building and Testing
 
 ### 1. Build Entire Project
-Compiles the core library, decompiles and patches Minecraft 1.21.1 with NeoForge, runs unit tests, and packages the mod JAR:
+Compiles all modules, runs unit and integration tests, and packages the mod and desktop artifacts:
 ```bash
 # Windows
 .\gradlew.bat build
@@ -49,10 +52,10 @@ Compiles the core library, decompiles and patches Minecraft 1.21.1 with NeoForge
 # Linux / macOS
 ./gradlew build
 ```
-The output JAR is generated at `neoforge/build/libs/modlens-<version>.jar` with the `:core` dependency bundled inside (`jarJar`).
+The output mod JAR is generated at `neoforge/build/libs/modlens-<version>.jar` with `:core` and `Java-WebSocket` bundled inside (`jarJar`).
 
 ### 2. Run Automated Tests
-Runs unit tests for the core domain models and validation rules:
+Runs all unit and end-to-end integration tests:
 ```bash
 .\gradlew.bat test
 ```
@@ -62,20 +65,22 @@ Launches the Minecraft 1.21.1 development client with Modlens loaded:
 ```bash
 .\gradlew.bat :neoforge:runClient
 ```
+*(On startup, the mod starts a localhost WebSocket server and writes `neoforge/run/modlens-session.json`)*.
 
-### 4. Launch the Minecraft Development Server
-Launches a dedicated headless test server:
+### 4. Launch the Desktop Diagnostic Dashboard
+Launches the standalone Modlens Desktop application:
 ```bash
-.\gradlew.bat :neoforge:runServer
+.\gradlew.bat :desktop:run
 ```
+The desktop application automatically discovers the running Minecraft session, authenticates using the session token, and streams real-time metrics (MSPT, TPS, FPS, Heap usage, and loaded mod metadata).
 
 ---
 
 ## Roadmap
 
 - **Phase 0 (Completed):** Project Foundation — Multi-module Gradle build, verified NeoForge 1.21.1 setup, pure core domain models, minimal mod entry point, automated unit tests.
-- **Phase 1 (Next):** Telemetry & Local Communication — Game-loop metrics collection (FPS, frame times, MSPT, heap usage) and local authenticated WebSocket communication with desktop application.
-- **Phase 2:** Profiling Foundation — Java Flight Recorder (JFR) capture and hotspot analysis.
+- **Phase 1 (Completed):** Telemetry & Local Communication — Non-blocking `TelemetryBuffer`, game-loop metric collectors (MSPT, TPS, FPS, JVM heap, chunks, entities), authenticated localhost WebSocket IPC, and standalone `:desktop` dashboard.
+- **Phase 2 (Next):** Profiling Foundation — Java Flight Recorder (JFR) capture and hotspot analysis.
 - **Phase 3:** Diagnostic Engine — Root-cause attribution, confidence scoring, and recommendations.
 
 For full specifications, refer to [ARCHITECTURE.md](file:///D:/Projects/modlens/docs/ARCHITECTURE.md) and [PROJECT_PLAN.md](file:///D:/Projects/modlens/docs/PROJECT_PLAN.md).

@@ -1,5 +1,7 @@
 package com.modlens.core.model;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -11,6 +13,7 @@ import java.util.Objects;
  * @param modVersion       the version of the Modlens mod
  * @param javaVersion      the Java runtime version (e.g. "21.0.10")
  * @param osName           the operating system name
+ * @param installedMods    immutable list of detected mods
  */
 public record EnvironmentInfo(
         String minecraftVersion,
@@ -18,7 +21,8 @@ public record EnvironmentInfo(
         String loaderVersion,
         String modVersion,
         String javaVersion,
-        String osName
+        String osName,
+        List<ModInfo> installedMods
 ) {
 
     public EnvironmentInfo {
@@ -28,6 +32,7 @@ public record EnvironmentInfo(
         Objects.requireNonNull(modVersion, "modVersion cannot be null");
         Objects.requireNonNull(javaVersion, "javaVersion cannot be null");
         Objects.requireNonNull(osName, "osName cannot be null");
+        installedMods = installedMods == null ? Collections.emptyList() : List.copyOf(installedMods);
 
         if (minecraftVersion.isBlank()) throw new IllegalArgumentException("minecraftVersion cannot be blank");
         if (loaderName.isBlank()) throw new IllegalArgumentException("loaderName cannot be blank");
@@ -35,12 +40,30 @@ public record EnvironmentInfo(
         if (modVersion.isBlank()) throw new IllegalArgumentException("modVersion cannot be blank");
     }
 
-    /**
-     * Resolves the current system's Java version and OS name with placeholder mod/loader versions.
-     */
+    public EnvironmentInfo(
+            String minecraftVersion,
+            String loaderName,
+            String loaderVersion,
+            String modVersion,
+            String javaVersion,
+            String osName
+    ) {
+        this(minecraftVersion, loaderName, loaderVersion, modVersion, javaVersion, osName, Collections.emptyList());
+    }
+
     public static EnvironmentInfo createCurrent(String minecraftVersion, String loaderName, String loaderVersion, String modVersion) {
+        return createCurrent(minecraftVersion, loaderName, loaderVersion, modVersion, Collections.emptyList());
+    }
+
+    public static EnvironmentInfo createCurrent(
+            String minecraftVersion,
+            String loaderName,
+            String loaderVersion,
+            String modVersion,
+            List<ModInfo> installedMods
+    ) {
         String javaVersion = System.getProperty("java.version", "unknown");
         String osName = System.getProperty("os.name", "unknown");
-        return new EnvironmentInfo(minecraftVersion, loaderName, loaderVersion, modVersion, javaVersion, osName);
+        return new EnvironmentInfo(minecraftVersion, loaderName, loaderVersion, modVersion, javaVersion, osName, installedMods);
     }
 }

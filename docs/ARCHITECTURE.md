@@ -1,20 +1,23 @@
 # Modlens Architecture
 
-This document describes the architectural foundation, module boundaries, and design decisions for **Modlens**.
+This document describes the architectural foundation, module boundaries, telemetry pipelines, and IPC protocols for **Modlens**.
 
 ---
 
 ## 1. System Overview
 
-Modlens is designed from day one as a decoupled, multi-module system. It separates pure diagnostic domain models and analysis logic from game-engine and mod-loader specifics.
+Modlens is designed as a decoupled, multi-module system that separates pure diagnostic domain models and analysis logic from game-engine and mod-loader specifics.
 
-```
+```text
                     +---------------------------+
-                    |    Desktop Application    | (Compose Desktop / UI)
-                    |     (Future Phase 1+)     |
+                    |    :desktop Application   | (FlatLaf Modern Dark Desktop UI)
+                    |  - Discovers active game  |
+                    |  - Displays live metrics  |
+                    |  - Inspects detected mods |
                     +-------------+-------------+
                                   |
-                                  | Localhost IPC (WebSocket / JSON)
+                                  | Localhost WebSocket (127.0.0.1:ephemeral)
+                                  | Handshake Token Authentication
                                   v
 +---------------------------------------------------------------+
 |                       Minecraft Process                       |
@@ -22,17 +25,21 @@ Modlens is designed from day one as a decoupled, multi-module system. It separat
 |   +-------------------------------------------------------+   |
 |   |                  :neoforge Module                     |   |
 |   |  - Mod Entry Point (@Mod("modlens"))                  |   |
-|   |  - NeoForge 1.21.1 Event Listeners                    |   |
-|   |  - Engine Telemetry Collectors                        |   |
+|   |  - Collectors: ServerTick (MSPT), ClientTick (FPS),   |   |
+|   |    JvmMemory (Heap), World (Chunks/Entities)          |   |
+|   |  - Non-Blocking TelemetryBuffer (Drop-oldest)         |   |
+|   |  - Background TelemetryWorker (2 Hz broadcast)        |   |
+|   |  - ModlensLocalServer (writes modlens-session.json)   |   |
 |   +---------------------------+---------------------------+   |
 |                               |                               |
 |                               v depends on                    |
 |   +-------------------------------------------------------+   |
 |   |                    :core Module                       |   |
 |   |  - Metric Models (MetricSample, MetricType)           |   |
-|   |  - Environment Metadata (EnvironmentInfo)             |   |
+|   |  - Metadata Models (EnvironmentInfo, ModInfo)         |   |
 |   |  - Telemetry Batching (TelemetryBatch)                |   |
-|   |  - Diagnostic Models (Finding, Severity, Confidence)  |   |
+|   |  - Protocol Messages (ProtocolMessage, MessageType)   |   |
+|   |  - Buffer Contract (TelemetryBuffer)                  |   |
 |   |  - Zero Minecraft or Loader Dependencies              |   |
 |   +-------------------------------------------------------+   |
 +---------------------------------------------------------------+
@@ -44,59 +51,64 @@ Modlens is designed from day one as a decoupled, multi-module system. It separat
 
 ### `:core`
 - **Language & Runtime:** Pure Java 21 library (`java-library`).
-- **Dependencies:** Strictly standard library and JUnit 5 for tests. **Zero Minecraft, Forge, NeoForge, or Fabric dependencies.**
+- **Dependencies:** Strictly standard library, Gson (`2.10.1`), and JUnit 5. **Zero Minecraft, Forge, NeoForge, or Fabric dependencies.**
 - **Purpose:** 
-  - Provides canonical data transfer objects (DTOs) for metric samples, runtime environment descriptors, and diagnostic findings.
-  - Serves as the shared language between the game mod and future desktop / reporting tools.
-  - Houses deterministic diagnostic rules and analysis calculations in subsequent phases.
+  - Canonical data transfer objects (DTOs) for metric samples, runtime environment descriptors, and diagnostic findings.
+  - IPC protocol specifications (`ProtocolMessage`, `MessageType`, `HandshakePayload`).
+  - Thread-safe, non-blocking telemetry buffering (`TelemetryBuffer`).
+  - Shared directly by the Minecraft mod and the standalone desktop app.
 
 ### `:neoforge`
 - **Language & Runtime:** Java 21, compiled against Minecraft 1.21.1 and NeoForge 21.1.266 using ModDevGradle 2.0.148.
-- **Dependencies:** `:core` (via `implementation` and `jarJar`), official Mojang mappings via Parchment (2024.11.17).
+- **Dependencies:** `:core`, `Java-WebSocket:1.5.7` (via `jarJar` and `additionalRuntimeClasspath`), Parchment mappings (2024.11.17).
 - **Purpose:**
   - Implements the NeoForge mod lifecycle (`@Mod("modlens")`, `FMLCommonSetupEvent`).
-  - Adapts Minecraft game-loop hooks, server ticks, client render frames, and chunk generation events into `:core` metric samples.
-  - Bundles `:core` into the mod JAR using NeoForge's Jar-in-Jar (`jarJar`) specification.
+  - High-precision game hooks:
+    - Server tick duration (MSPT) and tick rate (TPS) via `ServerTickEvent.Pre` / `.Post`.
+    - Client frame rate via `ClientTickEvent.Post`.
+    - JVM heap occupancy and chunk/entity counts.
+  - Spawns `ModlensLocalServer` on an ephemeral loopback port (`127.0.0.1:0`).
+  - Writes `<gameDir>/modlens-session.json` containing the port and authentication token for local tool discovery.
+  - Runs `TelemetryWorker` on a daemon thread, decoupling network and JSON serialization from the game tick.
+
+### `:desktop`
+- **Language & Runtime:** Java 21 desktop application (`application`).
+- **Dependencies:** `:core`, `Java-WebSocket:1.5.7`, `FlatLaf:3.8`.
+- **Purpose:**
+  - Automatically discovers running Minecraft instances by reading `modlens-session.json`.
+  - Connects to the local WebSocket, authenticates via handshake token, and displays live metrics.
+  - Provides a searchable table of all installed mods in the active instance.
+  - Displays real-time MSPT, TPS, FPS, Heap usage, and world chunk/entity metrics.
 
 ---
 
-## 3. Classloading and Packaging Strategy
+## 3. Local IPC & Security Protocol
 
-One common pitfall in multi-module Minecraft modding is the difference between production JARs and IDE/Gradle development runs:
-
-1. **Production Distribution (`jarJar`):**
-   - ModDevGradle packages `:core` inside `META-INF/jarjar/com.modlens.core-<version>.jar` inside the main mod artifact.
-   - NeoForge's Jar-in-Jar dependency locator discovers and loads the bundled library in isolated module layers at game startup.
-
-2. **Development Runs (`sourceSet` binding):**
-   - In development runs (`runClient`, `runServer`), ModLauncher executes against un-packaged class files.
-   - We explicitly register both `:neoforge`'s main source set and `:core`'s main source set into ModDevGradle's `mods` container:
-     ```kotlin
-     mods {
-         create(modId) {
-             sourceSet(sourceSets.main.get())
-             sourceSet(project(":core").extensions.getByType<SourceSetContainer>()["main"])
-         }
-     }
-     ```
-   - This ensures seamless development execution without requiring manual JAR assembly between edits.
-
----
-
-## 4. Telemetry Data Model
-
-All telemetry collected by Modlens adheres to strict structural integrity:
-- **Immutability:** Data transfer objects are implemented as Java 21 records (`MetricSample`, `EnvironmentInfo`, `TelemetryBatch`).
-- **Input Validation:** Non-finite values (`Double.NaN`, `Infinity`), null references, and negative timestamps are rejected at instantiation time.
-- **Metric Definitions:** Every metric has an explicit `MetricType` with a documented unit (e.g. `FPS`, `FRAME_TIME_NS`, `TICK_TIME_MS`, `HEAP_USED_BYTES`).
-- **Batching:** Metrics are queued and batched into `TelemetryBatch` objects containing session IDs and environment metadata before being dispatched over localhost IPC.
+1. **Loopback Only:** `ModlensLocalServer` binds to `127.0.0.1:0` and explicitly verifies incoming IP addresses, rejecting any non-loopback connections.
+2. **Ephemeral Port Allocation:** Binds to port `0`, letting the OS allocate any available free port to prevent conflicts when multiple Minecraft instances run simultaneously.
+3. **Session Secret Token:** Generates a cryptographically strong UUID authentication token per session.
+4. **Discovery File:** Writes `<gameDir>/modlens-session.json` on startup:
+   ```json
+   {
+     "sessionId": "...",
+     "authToken": "...",
+     "port": 49197,
+     "minecraftVersion": "1.21.1",
+     "loader": "NeoForge",
+     "pid": 19252,
+     "startedAtEpochMs": 1794831593848
+   }
+   ```
+   Automatically deleted on shutdown.
+5. **Handshake Sequence:**
+   - Client connects -> sends `HANDSHAKE` containing `token`.
+   - Server validates token -> replies with `HANDSHAKE_ACK` containing `EnvironmentInfo` (including detected mods).
+   - If invalid or timeout -> connection closed with status `1008`.
 
 ---
 
-## 5. Coding and Package Conventions
+## 4. Telemetry Safety and Performance
 
-- Base Group ID: `com.modlens`
-- Core Package: `com.modlens.core.*`
-  - `com.modlens.core.model`: Data records and enums
-- NeoForge Package: `com.modlens.neoforge.*`
-  - `com.modlens.neoforge`: Mod entry point and lifecycle
+- **Zero Blocking on Game Threads:** All in-game collectors write samples to `TelemetryBuffer.offer()`. The buffer uses a non-blocking `ConcurrentLinkedDeque` with a drop-oldest overflow policy. Under heavy load, samples are dropped rather than stalling the tick loop.
+- **Background Worker:** `TelemetryWorker` runs at 2 Hz on a daemon thread. It drains samples, batches them into `TelemetryBatch`, serializes to JSON, and broadcasts.
+- **Zero-Client Optimization:** When no desktop client is connected, JSON serialization and network broadcasts are skipped entirely, keeping CPU overhead undetectable during normal play.

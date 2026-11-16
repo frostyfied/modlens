@@ -28,6 +28,7 @@ This document tracks significant technical and architectural choices made for Mo
   Implement a Gradle multi-module project using Kotlin DSL (`.gradle.kts`):
   - `:core`: Pure Java 21 domain models and analysis contracts. Zero engine dependencies.
   - `:neoforge`: NeoForge 1.21.1 integration mod.
+  - `:desktop`: Standalone diagnostic dashboard application.
 - **Consequences:**
   - Type safety in build scripts with autocompletion and early error detection.
   - Core models can be shared directly with desktop and analysis applications without dragging in Minecraft or Forge runtime classes.
@@ -56,7 +57,56 @@ This document tracks significant technical and architectural choices made for Mo
   When separating `:core` into its own module, the compiled mod JAR must include `:core` classes for standalone installation into user modpacks. In addition, development client runs must resolve `:core` classes without manual jar packaging.
 - **Decision:**
   - Use NeoForge's `jarJar` configuration (`jarJar(project(":core"))`) to bundle the compiled `:core` library into `META-INF/jarjar/` within the final mod artifact.
-  - Register `:core`'s main source set into ModDevGradle's `mods` block (`sourceSet(project(":core").extensions.getByType<SourceSetContainer>()["main"])`) to make classes immediately available in dev runs.
+  - Register `:core`'s main source set into ModDevGradle's `mods` block to make classes immediately available in dev runs.
 - **Consequences:**
   - Production JAR is completely self-contained.
   - Developer experience during coding and debugging in IDE/Gradle runs is instant.
+
+---
+
+## ADR 005: Localhost Authenticated WebSocket IPC with Ephemeral Port & Session Discovery
+
+- **Date:** 2026-11-16
+- **Status:** Accepted
+- **Context:**
+  Communication between the Minecraft mod and the desktop application must be secure, local-only, robust against port conflicts, and capable of handling multiple concurrent Minecraft instances.
+- **Decision:**
+  - Embed a lightweight WebSocket server in `:neoforge` (`Java-WebSocket`) bound strictly to `127.0.0.1:0` (ephemeral OS-assigned port).
+  - Generate a secure random UUID token per session.
+  - Write an instance discovery file (`<gameDir>/modlens-session.json`) containing the assigned port, auth token, and process PID. Delete on shutdown.
+  - Require an authenticated `HANDSHAKE` message from the desktop client before any telemetry streaming begins.
+- **Consequences:**
+  - No fixed port collisions if multiple game instances run.
+  - Desktop clients can auto-discover and authenticate with zero user configuration.
+  - Network and deserialization are isolated from game threads.
+
+---
+
+## ADR 006: Non-Blocking Ring Buffer with Drop-Oldest Overflow Policy
+
+- **Date:** 2026-11-16
+- **Status:** Accepted
+- **Context:**
+  Collecting metrics (frame timings, server tick times, memory usage) directly inside the Minecraft game loop must NEVER cause lag or block the game thread.
+- **Decision:**
+  Implement `TelemetryBuffer` in `:core` using a `ConcurrentLinkedDeque` with a fixed capacity (default 2048) and an atomic size counter.
+  Calling `buffer.offer(sample)` is strictly non-blocking: if the queue is full, the oldest samples are polled and discarded, and dropped sample counts are tracked.
+- **Consequences:**
+  - Maximum memory consumption is strictly bounded.
+  - The Minecraft main loop is completely insulated from any pauses in downstream telemetry processing or network broadcast.
+
+---
+
+## ADR 007: FlatLaf Desktop Dashboard for Instant Startup and Minimal Bloat
+
+- **Date:** 2026-11-16
+- **Status:** Accepted
+- **Context:**
+  The desktop application prototype needs to display live metrics, connection status, and detected mod lists with minimal setup overhead and fast startup.
+- **Decision:**
+  Build `:desktop` using Java Swing with FlatLaf (`com.formdev:flatlaf:3.8`) modern dark theme.
+- **Consequences:**
+  - Zero heavy native runtime downloads (avoids downloading 200MB+ of Skiko binaries for early prototypes).
+  - Boots in under 250 milliseconds.
+  - Clean, responsive UI with metrics cards, real-time telemetry tables, and searchable mod tables.
+  - Decoupled from the backend, allowing a future migration to Compose Multiplatform when visual charting needs expand.
