@@ -265,6 +265,40 @@ class DiagnosticRulesTest {
     }
 
     @Test
+    void testStartupDelayRuleWithSlowMod() {
+        long now = 1000L;
+        com.modlens.core.startup.ModStartupContribution slowMod =
+                new com.modlens.core.startup.ModStartupContribution("heavyassets", "Heavy Assets Mod", 450, 32.0, "heavyassets.Loader.init()");
+
+        com.modlens.core.startup.StartupReport report = new com.modlens.core.startup.StartupReport(
+                now - 48000L,
+                now,
+                48000L,
+                List.of(),
+                List.of(slowMod)
+        );
+
+        AnalysisContext context = new AnalysisContext(
+                TelemetryWindowSummary.EMPTY,
+                null,
+                report,
+                List.of(new ModInfo("heavyassets", "Heavy Assets Mod", "1.0.0")),
+                now
+        );
+
+        com.modlens.core.diagnostic.rule.StartupDelayRule rule = new com.modlens.core.diagnostic.rule.StartupDelayRule();
+        Optional<DiagnosticFinding> findingOpt = rule.evaluate(context);
+
+        assertTrue(findingOpt.isPresent());
+        DiagnosticFinding finding = findingOpt.get();
+        assertEquals(com.modlens.core.model.DiagnosticCategory.STARTUP, finding.category());
+        assertEquals(Severity.HIGH, finding.severity());
+        assertEquals("heavyassets", finding.suspectedModId());
+        assertTrue(finding.title().contains("heavyassets"));
+        assertFalse(finding.evidence().isEmpty());
+    }
+
+    @Test
     void testHealthySessionProducesZeroFindings() {
         List<MetricSample> samples = new ArrayList<>();
         long now = 1000L;

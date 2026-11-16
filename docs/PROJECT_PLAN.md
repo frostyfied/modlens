@@ -338,6 +338,19 @@ Build one complete, small vertical slice before expanding into every diagnostic 
 
 **Exit condition:** The app can distinguish at least some different causes of slow chunk availability, rather than reporting one ambiguous “chunk lag” metric. *(Achieved: Verified on 2026-11-16)*
 
+### Phase 4.5 — Minecraft Startup & Loading Time Diagnostics [COMPLETED]
+
+- [x] Track exact JVM process spawn timestamp via `ManagementFactory.getRuntimeMXBean().getStartTime()`.
+- [x] Automatically capture startup lifecycle phase durations: JVM Bootstrap, Mod Construction (`FMLConstructModEvent`), Common Setup (`FMLCommonSetupEvent`), Client Resource Reload (`RegisterClientReloadListenersEvent`), and Main Menu Ready (`TitleScreen`).
+- [x] Launch low-overhead boot JFR CPU sampling during initialization to attribute CPU execution to specific mods.
+- [x] Cache startup report in `:neoforge` so late-connecting desktop clients receive complete boot metrics upon handshake.
+- [x] Implement desktop auto-listener polling loop to detect Minecraft process spawn and show live boot elapsed time.
+- [x] Build dedicated "Startup & Loading" tab in `:desktop` with waterfall phase breakdown and slowest startup mods table.
+- [x] Add deterministic `StartupDelayRule` in `:core` diagnosing startups exceeding 45s and attributing dominating mods.
+- [x] Add automated unit and integration tests verifying startup metrics, IPC delivery, and diagnostic rule evaluation.
+
+**Exit condition:** A user can launch the desktop app first, launch Minecraft, observe live boot timing, and inspect an attributed phase and mod breakdown once the main menu appears. *(Achieved: Verified on 2026-11-16)*
+
 ### Phase 5 — Repeatable benchmarks
 
 - Add isolated benchmark worlds/scenarios.

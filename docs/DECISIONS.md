@@ -167,4 +167,25 @@ This document tracks significant technical and architectural choices made for Mo
   - Users receive distinct, actionable advice (e.g. pre-generating with Chunky for new generation vs moving to an SSD or adjusting auto-save for disk writes).
   - Measurement is non-invasive and incurs near-zero overhead by tracking atomic event counters.
 
+---
+
+## ADR 011: Minecraft Startup and Loading Time Diagnostics & Attribution
+
+- **Date:** 2026-11-16
+- **Status:** Accepted
+- **Context:**
+  Players with large modpacks often experience excessively long startup times (several minutes to reach the main menu). However, identifying which mod causes the delay is difficult because mod loaders execute initialization concurrently and sequentially across multiple lifecycle stages without an easy breakdown.
+- **Decision:**
+  - Capture the exact process spawn time from the OS/launcher via `RuntimeMXBean.getStartTime()`.
+  - Record the lifecycle milestones: JVM Bootstrap, Mod Construction (`FMLConstructModEvent`), Common Setup (`FMLCommonSetupEvent`), Client Resource Reload (`RegisterClientReloadListenersEvent`), and Main Menu Ready (`TitleScreen`).
+  - Run a lightweight Java Flight Recorder session (`boot-recording`) during startup to measure CPU time per mod and attribute top startup hotspot methods.
+  - Cache the generated `StartupReport` on the mod side and transmit it immediately when the desktop app connects.
+  - Add an auto-listener in `:desktop` to detect Minecraft launch immediately and display a live startup stopwatch.
+  - Add `StartupDelayRule` in `:core` to flag startups exceeding 45 seconds and attribute the dominating mods.
+- **Consequences:**
+  - Works seamlessly whether the desktop app is opened before or after Minecraft starts.
+  - Accurately attributes slow startup without requiring custom bytecode transformer agents.
+  - Near-zero overhead during startup.
+
+
 

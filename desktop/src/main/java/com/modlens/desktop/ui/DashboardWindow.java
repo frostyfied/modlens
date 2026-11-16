@@ -123,6 +123,17 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     private JTextArea recVerifyArea;
     private JTextArea recNotesArea;
 
+    // Startup & Loading Tab components
+    private volatile com.modlens.core.startup.StartupReport latestStartupReport = null;
+    private JLabel startupTotalDurationLabel;
+    private JLabel startupSlowestModLabel;
+    private JLabel startupPhaseStatusLabel;
+    private DefaultTableModel startupPhasesTableModel;
+    private DefaultTableModel startupModsTableModel;
+    private TableRowSorter<DefaultTableModel> startupModsSorter;
+    private Timer autoListenerTimer;
+    private boolean userManuallyDisconnected = false;
+
     public DashboardWindow() {
         super("Modlens — Performance & Diagnostic Studio");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -131,6 +142,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         setLocationRelativeTo(null);
 
         initUI();
+        startAutoListener();
     }
 
     private void initUI() {
@@ -251,10 +263,13 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         // Tab 0: Diagnostic Findings
         mainTabs.addTab("Diagnostic Findings", createFindingsTab());
 
-        // Tab 1: CPU Profiler & Hotspots
+        // Tab 1: Startup & Loading Diagnostics
+        mainTabs.addTab("Startup & Loading", createStartupTab());
+
+        // Tab 2: CPU Profiler & Hotspots
         mainTabs.addTab("CPU Profiler & Hotspots", createProfilerTab());
 
-        // Tab 2: Live Telemetry with Sorting and Unit Filters
+        // Tab 3: Live Telemetry with Sorting and Unit Filters
         mainTabs.addTab("Live Telemetry Stream", createTelemetryTab());
 
         // Tab 3: Installed Mods
@@ -576,6 +591,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         AnalysisContext context = new AnalysisContext(
                 summary,
                 latestProfilingReport,
+                latestStartupReport,
                 currentMods,
                 System.currentTimeMillis()
         );
@@ -864,6 +880,171 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         });
     }
 
+    private void startAutoListener() {
+        autoListenerTimer = new Timer(750, e -> {
+            if (client != null && client.isOpen()) {
+                return;
+            }
+            if (userManuallyDisconnected) {
+                return;
+            }
+
+            Optional<InstanceDiscovery.DiscoveredSession> sessionOpt = InstanceDiscovery.findActiveSession();
+            if (sessionOpt.isPresent()) {
+                InstanceDiscovery.DiscoveredSession session = sessionOpt.get();
+                if (currentSession == null || !currentSession.sessionId().equals(session.sessionId())) {
+                    this.currentSession = session;
+                    connectButton.setEnabled(true);
+                    connectButton.setText("Connect (PID " + currentSession.pid() + ")");
+                    connectToSession(session);
+                }
+            } else {
+                if (statusBadge != null && (client == null || !client.isOpen())) {
+                    statusBadge.setText("  LISTENING FOR MINECRAFT...  ");
+                    statusBadge.setBackground(new Color(45, 65, 95));
+                }
+            }
+        });
+        autoListenerTimer.start();
+    }
+
+    private JPanel createStartupTab() {
+        JPanel panel = new JPanel(new BorderLayout(0, 10));
+        panel.setBorder(new EmptyBorder(10, 10, 10, 10));
+
+        // Top Summary Metric Cards for Startup
+        JPanel topCards = new JPanel(new GridLayout(1, 3, 10, 0));
+
+        startupTotalDurationLabel = new JLabel("Waiting for boot...");
+        startupTotalDurationLabel.setFont(new Font("Segoe UI", Font.BOLD, 18));
+        startupTotalDurationLabel.setForeground(new Color(88, 166, 255));
+        topCards.add(createCard("TOTAL STARTUP DURATION", startupTotalDurationLabel, "Time from process spawn to TitleScreen"));
+
+        startupSlowestModLabel = new JLabel("Analyzing...");
+        startupSlowestModLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        startupSlowestModLabel.setForeground(new Color(230, 180, 50));
+        topCards.add(createCard("SLOWEST STARTUP MOD", startupSlowestModLabel, "Highest boot CPU consumption"));
+
+        startupPhaseStatusLabel = new JLabel("Listening...");
+        startupPhaseStatusLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
+        startupPhaseStatusLabel.setForeground(Color.LIGHT_GRAY);
+        topCards.add(createCard("LATEST STARTUP STATE", startupPhaseStatusLabel, "Current loading phase"));
+
+        panel.add(topCards, BorderLayout.NORTH);
+
+        // Center Split: Top = Phase Waterfall Table, Bottom = Mod Startup Ranking Table
+        JSplitPane splitPane = new JSplitPane(JSplitPane.VERTICAL_SPLIT);
+        splitPane.setDividerLocation(180);
+        splitPane.setContinuousLayout(true);
+
+        // Top: Phases Table
+        JPanel phasesPanel = new JPanel(new BorderLayout(0, 5));
+        JLabel phasesHeader = new JLabel("Startup Lifecycle Phase Breakdown");
+        phasesHeader.setFont(new Font("Segoe UI", Font.BOLD, 12));
+        phasesHeader.setForeground(new Color(88, 166, 255));
+        phasesPanel.add(phasesHeader, BorderLayout.NORTH);
+
+        startupPhasesTableModel = new DefaultTableModel(new String[]{"Phase", "Duration", "Share of Boot", "Description"}, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) { return false; }
+        };
+        JTable phasesTable = new JTable(startupPhasesTableModel);
+        phasesTable.setFillsViewportHeight(true);
+        phasesTable.setRowHeight(24);
+        phasesPanel.add(new JScrollPane(phasesTable), BorderLayout.CENTER);
+        splitPane.setTopComponent(phasesPanel);
+
+        // Bottom: Mod Ranking Table
+        JPanel modsPanel = new JPanel(new BorderLayout(0, 5));
+        JPanel modsHeaderBar = new JPanel(new BorderLayout(10, 0));
+        JLabel modsHeader = new JLabel("Mod Startup CPU Consumption (Slowest Mods Ranked)");
+        modsHeader.setFont(new Font("Segoe UI", Font.BOLD, 12));
+        modsHeader.setForeground(new Color(88, 166, 255));
+
+        JTextField modSearchField = new JTextField(15);
+        modSearchField.putClientProperty("JTextField.placeholderText", "Search mods...");
+
+        modsHeaderBar.add(modsHeader, BorderLayout.WEST);
+        modsHeaderBar.add(modSearchField, BorderLayout.EAST);
+        modsPanel.add(modsHeaderBar, BorderLayout.NORTH);
+
+        startupModsTableModel = new DefaultTableModel(new String[]{"Rank", "Mod Display Name", "Mod ID", "Startup CPU Share", "CPU Samples", "Top Loading Routine"}, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) { return false; }
+        };
+        JTable modsTable = new JTable(startupModsTableModel);
+        modsTable.setFillsViewportHeight(true);
+        modsTable.setRowHeight(24);
+        startupModsSorter = new TableRowSorter<>(startupModsTableModel);
+        modsTable.setRowSorter(startupModsSorter);
+
+        modSearchField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            public void insertUpdate(javax.swing.event.DocumentEvent e) { filter(); }
+            public void removeUpdate(javax.swing.event.DocumentEvent e) { filter(); }
+            public void changedUpdate(javax.swing.event.DocumentEvent e) { filter(); }
+            private void filter() {
+                String q = modSearchField.getText().trim();
+                startupModsSorter.setRowFilter(q.isEmpty() ? null : RowFilter.regexFilter("(?i)" + q));
+            }
+        });
+
+        modsPanel.add(new JScrollPane(modsTable), BorderLayout.CENTER);
+        splitPane.setBottomComponent(modsPanel);
+
+        panel.add(splitPane, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private void updateStartupUI(com.modlens.core.startup.StartupReport report) {
+        if (report == null) return;
+
+        double totalSec = report.totalBootDurationMs() / 1000.0;
+        startupTotalDurationLabel.setText(String.format("%.1f seconds", totalSec));
+        if (totalSec < 25.0) {
+            startupTotalDurationLabel.setForeground(new Color(60, 200, 90));
+        } else if (totalSec < 45.0) {
+            startupTotalDurationLabel.setForeground(new Color(230, 180, 50));
+        } else {
+            startupTotalDurationLabel.setForeground(new Color(240, 80, 80));
+        }
+
+        Optional<com.modlens.core.startup.ModStartupContribution> slowest = report.getSlowestMod();
+        if (slowest.isPresent()) {
+            startupSlowestModLabel.setText(slowest.get().displayName() + " (" + String.format("%.1f%% CPU", slowest.get().cpuPercentOfBoot()) + ")");
+        } else {
+            startupSlowestModLabel.setText("No dominating mod detected");
+        }
+        startupPhaseStatusLabel.setText("Main Menu Ready");
+        startupPhaseStatusLabel.setForeground(new Color(60, 200, 90));
+
+        // Populate Phases Table
+        startupPhasesTableModel.setRowCount(0);
+        for (com.modlens.core.startup.StartupPhaseTiming p : report.phases()) {
+            double pSec = p.durationMs() / 1000.0;
+            double pct = report.totalBootDurationMs() > 0 ? (p.durationMs() / (double) report.totalBootDurationMs()) * 100.0 : 0.0;
+            startupPhasesTableModel.addRow(new Object[]{
+                    p.phase().getDisplayName(),
+                    String.format("%.2f s", pSec),
+                    String.format("%.1f%%", pct),
+                    p.phase().getDescription()
+            });
+        }
+
+        // Populate Mods Table
+        startupModsTableModel.setRowCount(0);
+        int rank = 1;
+        for (com.modlens.core.startup.ModStartupContribution mod : report.modContributions()) {
+            startupModsTableModel.addRow(new Object[]{
+                    rank++,
+                    mod.displayName(),
+                    mod.modId(),
+                    String.format("%.2f%%", mod.cpuPercentOfBoot()),
+                    mod.cpuSampleCount(),
+                    mod.topStartupMethod()
+            });
+        }
+    }
+
     private JPanel createProfilerTab() {
         JPanel panel = new JPanel(new BorderLayout(0, 10));
         panel.setBorder(new EmptyBorder(10, 10, 10, 10));
@@ -974,6 +1155,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     }
 
     public void autoDiscoverAndConnect() {
+        userManuallyDisconnected = false;
         Optional<InstanceDiscovery.DiscoveredSession> sessionOpt = InstanceDiscovery.findActiveSession();
         if (sessionOpt.isPresent()) {
             this.currentSession = sessionOpt.get();
@@ -1020,8 +1202,10 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
 
     private void toggleConnection() {
         if (client != null && client.isOpen()) {
+            userManuallyDisconnected = true;
             client.close();
         } else if (currentSession != null) {
+            userManuallyDisconnected = false;
             connectToSession(currentSession);
         }
     }
@@ -1155,10 +1339,19 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             }
 
             // Switch to the profiler tab so the user sees results immediately
-            mainTabs.setSelectedIndex(1);
+            mainTabs.setSelectedIndex(2);
 
             // Update diagnostics with the new profiling report
             latestProfilingReport = report;
+            runDiagnostics();
+        });
+    }
+
+    @Override
+    public void onStartupReportReceived(com.modlens.core.startup.StartupReport report) {
+        this.latestStartupReport = report;
+        SwingUtilities.invokeLater(() -> {
+            updateStartupUI(report);
             runDiagnostics();
         });
     }

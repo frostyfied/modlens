@@ -20,5 +20,7 @@ public interface ModlensClientListener {
 
     void onProfilingReportReceived(com.modlens.core.profiler.model.ProfilingReport report);
 
+    void onStartupReportReceived(com.modlens.core.startup.StartupReport report);
+
     void onError(Throwable throwable);
 }

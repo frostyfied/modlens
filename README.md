@@ -86,6 +86,16 @@ The desktop application automatically discovers the running Minecraft session, a
 3. The engine evaluates server tick lag, client frame drops, memory pressure/GC pauses, and mod CPU dominance.
 4. Select any finding from the list to view its category, severity, confidence level, supporting evidence card, and step-by-step verification instructions.
 
+### 7. Inspecting Startup & Loading Time Breakdown
+1. You can launch the desktop app before or after launching Minecraft.
+2. In the desktop app, click on the **"Startup & Loading"** tab.
+3. If Minecraft is still loading, an elapsed stopwatch displays live startup progress.
+4. Once the Main Menu (`TitleScreen`) opens, Modlens renders:
+   - Total startup time (from JVM process spawn to Title Screen).
+   - Slowest third-party mod and top CPU method.
+   - Lifecycle phase waterfall breakdown (JVM Bootstrap, Mod Construction, Common Setup, Client Reload, Main Menu Ready).
+   - Ranked mod CPU contribution table during boot.
+
 ---
 
 ## Roadmap
@@ -95,6 +105,7 @@ The desktop application automatically discovers the running Minecraft session, a
 - **Phase 2 (Completed):** Profiling Foundation — Controlled Java Flight Recorder (JFR) capture, native parser in `:core`, class-to-mod attribution (`ModAttributor`), and interactive profiler dashboard.
 - **Phase 3 (Completed):** Diagnostic Findings & Recommendation Engine — Deterministic analysis rules (`ServerTickLagRule`, `ClientFrametimeDropRule`, `MemoryPressureAndGcRule`, `ModHotspotDominanceRule`), evidence attribution, confidence scoring, actionable recommendations with verification steps, and interactive findings inspector.
 - **Phase 4 (Completed):** Chunk and World-Generation Diagnostics — Separates new chunk generation (`isNewChunk()`) from storage reads, tracks disk save counts (`ChunkDataEvent.Save`), monitors chunk worker queue backlog (`ServerChunkCache.getPendingTasksCount()`), and diagnoses worker queue saturation via `WorldGenAndChunkRule`.
+- **Phase 4.5 (Completed):** Minecraft Startup & Loading Time Diagnostics — Automatic process launch detection, lifecycle phase timing, boot JFR CPU attribution for slowest startup mods, and diagnostic rule `StartupDelayRule`.
 - **Phase 5 (Next):** Repeatable Benchmarks & Scenarios — Isolated benchmark test worlds/scenarios, repeatable runs, variance reporting, and before/after performance comparison.
 
 For full specifications, refer to [ARCHITECTURE.md](file:///D:/Projects/modlens/docs/ARCHITECTURE.md) and [PROJECT_PLAN.md](file:///D:/Projects/modlens/docs/PROJECT_PLAN.md).

@@ -13,6 +13,7 @@ public enum MessageType {
     STOP_RECORDING,
     RECORDING_STATUS,
     PROFILING_REPORT,
+    STARTUP_REPORT,
     HEARTBEAT,
     ERROR
 }

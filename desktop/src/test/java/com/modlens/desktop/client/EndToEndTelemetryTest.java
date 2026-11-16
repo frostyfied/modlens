@@ -58,6 +58,7 @@ class EndToEndTelemetryTest {
             CompletableFuture<TelemetryBatch> telemetryFuture = new CompletableFuture<>();
             CompletableFuture<RecordingStatusPayload> recordingActiveFuture = new CompletableFuture<>();
             CompletableFuture<ProfilingReport> reportFuture = new CompletableFuture<>();
+            CompletableFuture<com.modlens.core.startup.StartupReport> startupFuture = new CompletableFuture<>();
 
             // 3. Connect client using server's auth token
             URI serverUri = new URI("ws://127.0.0.1:" + port);
@@ -91,10 +92,16 @@ class EndToEndTelemetryTest {
                 }
 
                 @Override
+                public void onStartupReportReceived(com.modlens.core.startup.StartupReport report) {
+                    startupFuture.complete(report);
+                }
+
+                @Override
                 public void onError(Throwable throwable) {
                     authFuture.completeExceptionally(throwable);
                     telemetryFuture.completeExceptionally(throwable);
                     reportFuture.completeExceptionally(throwable);
+                    startupFuture.completeExceptionally(throwable);
                 }
             });
 
@@ -161,6 +168,23 @@ class EndToEndTelemetryTest {
             assertNotNull(findings);
             // Healthy session (15.2 ms MSPT, 60 FPS) should produce no false positive findings
             assertTrue(findings.isEmpty());
+
+            // 10. Assert startup report broadcast and client reception
+            com.modlens.core.startup.StartupReport testStartupReport = new com.modlens.core.startup.StartupReport(
+                    1000L,
+                    35000L,
+                    34000L,
+                    List.of(new com.modlens.core.startup.StartupPhaseTiming(
+                            com.modlens.core.startup.StartupPhase.MOD_CONSTRUCTION, 1000L, 5000L, 4000L)),
+                    List.of(new com.modlens.core.startup.ModStartupContribution(
+                            "modlens", "Modlens", 120, 25.0, "com.modlens.ModlensMod.<init>()"))
+            );
+            server.broadcastStartupReport(testStartupReport);
+            com.modlens.core.startup.StartupReport receivedStartupReport = startupFuture.get(5, TimeUnit.SECONDS);
+            assertNotNull(receivedStartupReport);
+            assertEquals(34000L, receivedStartupReport.totalBootDurationMs());
+            assertEquals(1, receivedStartupReport.phases().size());
+            assertEquals(1, receivedStartupReport.modContributions().size());
 
             client.close();
         } finally {

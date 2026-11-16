@@ -155,6 +155,8 @@ Modlens translates telemetry time-series and JFR profiling data into actionable 
 3. **`MemoryPressureAndGcRule`:** Evaluates heap occupancy percentage against max configured RAM (`-Xmx`) and evaluates JFR GC pause events for stop-the-world hitches exceeding 100 ms.
 4. **`ModHotspotDominanceRule`:** Analyzes JFR CPU sampling breakdown to detect any third-party mod monopolizing > 18% of total CPU execution time.
 
+5. **`WorldGenAndChunkRule`:** Evaluates pending worker thread backlog (`maxPendingTasks`) and generation rates (`generatedChunkCount`) to distinguish heavy terrain generation from disk save bottlenecks (`savedChunkCount`).
+
 ### 6.3 Ranking and Presentation
 Findings are strictly ordered by `Severity` descending, followed by `Confidence` descending. In the Desktop UI, an interactive "Diagnostic Findings" tab displays findings cards alongside an inspector pane with plain-language explanations, evidence tables, and verification guides. Clean sessions produce zero false-positive findings.
 
@@ -174,5 +176,31 @@ Modlens isolates the distinct stages of chunk lifecycle to prevent ambiguous "ch
 3. **Worker Thread Saturation:**
    - Interrogates `ServerChunkCache.getPendingTasksCount()` on server ticks to monitor the worker thread queue backlog (`CHUNK_PENDING_TASKS`).
    - Queue backlogs over 35–50 indicate asynchronous generation worker starvation that cascades into tick loop delays.
+
+---
+
+## 8. Minecraft Startup and Loading Time Diagnostics Subsystem
+
+Modlens measures and attributes Minecraft initialization time from process spawn to the Title Screen:
+
+1. **JVM Process Spawn Timestamp:**
+   - Uses `ManagementFactory.getRuntimeMXBean().getStartTime()` to capture the exact millisecond when the JVM process was spawned by the launcher (Prism, CurseForge, Modrinth, etc.).
+2. **Lifecycle Phase Tracking:**
+   - Captures milestones during mod initialization:
+     - JVM Bootstrap (Process Start -> Mod Constructor)
+     - Mod Construction (`FMLConstructModEvent`)
+     - Common Setup (`FMLCommonSetupEvent`)
+     - Client Resource Reload (`RegisterClientReloadListenersEvent`)
+     - Main Menu Ready (`ScreenEvent.Opening` on `TitleScreen`)
+3. **Hybrid Profiling Attribution:**
+   - A lightweight JFR recording (`boot-recording`) runs during startup at 20ms sampling rate.
+   - On `TitleScreen` opening, the recording is dumped, parsed via `JfrParser`, and attributed to installed mods via `ModAttributor`.
+4. **Caching & Handshake Delivery:**
+   - The generated `StartupReport` is cached in `ModlensLocalServer`.
+   - If the desktop app connects after the game has already reached the main menu, the cached report is transmitted immediately upon handshake completion.
+5. **Desktop Auto-Listener:**
+   - When the desktop app is launched before Minecraft, its auto-listener continuously monitors `modlens-session.json`. As soon as the file is created by the mod, it connects, displays live startup elapsed time, and renders the waterfall breakdown upon completion.
+6. **`StartupDelayRule` in `:core`:**
+   - Evaluates total boot duration against a 45-second threshold and isolates mods consuming > 18% of boot CPU samples.
 
 

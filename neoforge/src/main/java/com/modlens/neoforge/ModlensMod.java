@@ -38,6 +38,7 @@ public class ModlensMod {
 
     private final TelemetryBuffer telemetryBuffer;
     private final EnvironmentInfo environmentInfo;
+    private final com.modlens.neoforge.startup.StartupTracker startupTracker;
     private ModlensLocalServer localServer;
     private TelemetryWorker telemetryWorker;
     private com.modlens.neoforge.profiler.JfrController jfrController;
@@ -54,6 +55,13 @@ public class ModlensMod {
                     info.getVersion().toString()
             ));
         });
+
+        // 2. Initialize startup performance tracker immediately
+        this.startupTracker = new com.modlens.neoforge.startup.StartupTracker(installedMods);
+        if (FMLEnvironment.dist == Dist.CLIENT) {
+            NeoForge.EVENT_BUS.register(startupTracker);
+            modEventBus.addListener((net.neoforged.fml.event.lifecycle.FMLClientSetupEvent e) -> startupTracker.markClientSetup());
+        }
 
         // 2. Build canonical environment info
         this.environmentInfo = EnvironmentInfo.createCurrent(
@@ -107,6 +115,11 @@ public class ModlensMod {
         // Initialize JFR Profiling controller
         this.jfrController = new com.modlens.neoforge.profiler.JfrController(gameDir, localServer, environmentInfo);
         this.localServer.setJfrController(jfrController);
+
+        // Connect startup tracker to local IPC server
+        this.startupTracker.markCommonSetup();
+        this.localServer.setStartupTracker(startupTracker);
+        this.startupTracker.setLocalServer(localServer);
 
         // Ensure clean server shutdown on JVM termination
         Runtime.getRuntime().addShutdownHook(new Thread(this::shutdown, "Modlens-Shutdown-Hook"));

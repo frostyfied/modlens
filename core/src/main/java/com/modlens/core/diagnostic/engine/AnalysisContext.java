@@ -2,6 +2,7 @@ package com.modlens.core.diagnostic.engine;
 
 import com.modlens.core.model.ModInfo;
 import com.modlens.core.profiler.model.ProfilingReport;
+import com.modlens.core.startup.StartupReport;
 
 import java.util.Collections;
 import java.util.List;
@@ -10,11 +11,12 @@ import java.util.Optional;
 
 /**
  * Context provided to diagnostic rules for evaluation.
- * Contains aggregated telemetry metrics, optional JFR profiling report, and detected mod metadata.
+ * Contains aggregated telemetry metrics, optional JFR profiling report, startup report, and detected mod metadata.
  */
 public record AnalysisContext(
         TelemetryWindowSummary telemetrySummary,
         ProfilingReport profilingReport,
+        StartupReport startupReport,
         List<ModInfo> installedMods,
         long analysisTimestampEpochMs
 ) {
@@ -28,8 +30,24 @@ public record AnalysisContext(
         }
     }
 
+    /**
+     * Convenience constructor without startup report.
+     */
+    public AnalysisContext(
+            TelemetryWindowSummary telemetrySummary,
+            ProfilingReport profilingReport,
+            List<ModInfo> installedMods,
+            long analysisTimestampEpochMs
+    ) {
+        this(telemetrySummary, profilingReport, null, installedMods, analysisTimestampEpochMs);
+    }
+
     public Optional<ProfilingReport> getProfilingReport() {
         return Optional.ofNullable(profilingReport);
+    }
+
+    public Optional<StartupReport> getStartupReport() {
+        return Optional.ofNullable(startupReport);
     }
 
     public Optional<ModInfo> findModById(String modId) {

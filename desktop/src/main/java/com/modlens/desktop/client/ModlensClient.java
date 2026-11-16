@@ -60,6 +60,10 @@ public class ModlensClient extends WebSocketClient {
                 com.modlens.core.profiler.model.ProfilingReport report =
                         JsonCodec.fromJson(protoMsg.payloadJson(), com.modlens.core.profiler.model.ProfilingReport.class);
                 listener.onProfilingReportReceived(report);
+            } else if (protoMsg.type() == MessageType.STARTUP_REPORT) {
+                com.modlens.core.startup.StartupReport report =
+                        JsonCodec.fromJson(protoMsg.payloadJson(), com.modlens.core.startup.StartupReport.class);
+                listener.onStartupReportReceived(report);
             }
         } catch (Exception e) {
             listener.onError(e);

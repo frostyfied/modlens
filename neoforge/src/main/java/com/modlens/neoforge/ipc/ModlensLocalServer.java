@@ -40,9 +40,14 @@ public class ModlensLocalServer extends WebSocketServer {
     private final Set<WebSocket> authenticatedClients = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private volatile boolean isRunning = false;
     private com.modlens.neoforge.profiler.JfrController jfrController;
+    private com.modlens.neoforge.startup.StartupTracker startupTracker;
 
     public void setJfrController(com.modlens.neoforge.profiler.JfrController jfrController) {
         this.jfrController = jfrController;
+    }
+
+    public void setStartupTracker(com.modlens.neoforge.startup.StartupTracker startupTracker) {
+        this.startupTracker = startupTracker;
     }
 
     public ModlensLocalServer(Path gameDir, EnvironmentInfo environmentInfo) {
@@ -104,6 +109,16 @@ public class ModlensLocalServer extends WebSocketServer {
                             JsonCodec.toJson(ackPayload)
                     );
                     conn.send(JsonCodec.toJson(ackMsg));
+
+                    // Send cached startup report if already completed
+                    if (startupTracker != null && startupTracker.getCachedReport().isPresent()) {
+                        ProtocolMessage startupMsg = ProtocolMessage.create(
+                                MessageType.STARTUP_REPORT,
+                                sessionId,
+                                JsonCodec.toJson(startupTracker.getCachedReport().get())
+                        );
+                        conn.send(JsonCodec.toJson(startupMsg));
+                    }
                 } else {
                     LOGGER.warn("[Modlens-IPC] Client failed handshake authentication: Invalid token");
                     conn.close(1008, "Invalid authentication token");
@@ -150,6 +165,22 @@ public class ModlensLocalServer extends WebSocketServer {
     public void broadcastTelemetry(ProtocolMessage message) {
         if (!isRunning || authenticatedClients.isEmpty()) return;
 
+        String json = JsonCodec.toJson(message);
+        for (WebSocket client : authenticatedClients) {
+            if (client.isOpen()) {
+                client.send(json);
+            }
+        }
+    }
+
+    public void broadcastStartupReport(com.modlens.core.startup.StartupReport report) {
+        if (!isRunning || authenticatedClients.isEmpty()) return;
+
+        ProtocolMessage message = ProtocolMessage.create(
+                MessageType.STARTUP_REPORT,
+                sessionId,
+                JsonCodec.toJson(report)
+        );
         String json = JsonCodec.toJson(message);
         for (WebSocket client : authenticatedClients) {
             if (client.isOpen()) {

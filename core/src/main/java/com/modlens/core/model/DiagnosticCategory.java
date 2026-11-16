@@ -9,7 +9,8 @@ public enum DiagnosticCategory {
     CLIENT_FRAMETIME("Client Rendering & FPS", "Frame rates, rendering stutters, and visual smoothness"),
     MEMORY_AND_GC("Memory & Garbage Collection", "Heap allocation, memory pressure, and GC pause durations"),
     MOD_HOTSPOT("Mod CPU Hotspots", "Disproportionate CPU execution time consumed by mod code"),
-    WORLD_GEN("World Generation & Chunks", "Chunk loading, saving, terrain and structure generation");
+    WORLD_GEN("World Generation & Chunks", "Chunk loading, saving, terrain and structure generation"),
+    STARTUP("Game Startup & Loading", "Modpack initialization, classloading, and asset baking duration");
 
     private final String displayName;
     private final String description;
