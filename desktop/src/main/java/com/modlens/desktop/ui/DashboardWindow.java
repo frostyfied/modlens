@@ -158,6 +158,12 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     private JTextField anchorYField;
     private JTextField anchorZField;
 
+    // SQLite Persistence & Exporting
+    private final com.modlens.desktop.storage.DatabaseManager databaseManager = new com.modlens.desktop.storage.DatabaseManager();
+    private volatile EnvironmentInfo currentEnvironment = null;
+    private DefaultTableModel historicalSessionsTableModel;
+    private long lastDbSessionUpdate = 0;
+
     public DashboardWindow() {
         super("Modlens — Performance & Diagnostic Studio");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
@@ -166,7 +172,47 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         setLocationRelativeTo(null);
 
         initUI();
+        loadHistoricalData();
         startAutoListener();
+
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override
+            public void windowClosing(java.awt.event.WindowEvent e) {
+                databaseManager.close();
+            }
+        });
+    }
+
+    private void loadHistoricalData() {
+        // Load past benchmarks from SQLite into UI
+        List<com.modlens.core.benchmark.BenchmarkResult> pastBenchmarks = databaseManager.getHistoricalBenchmarks();
+        for (com.modlens.core.benchmark.BenchmarkResult b : pastBenchmarks) {
+            addBenchmarkResult(b, false);
+        }
+        loadHistoricalSessions();
+    }
+
+    private void loadHistoricalSessions() {
+        if (historicalSessionsTableModel == null) return;
+        historicalSessionsTableModel.setRowCount(0);
+        List<com.modlens.desktop.storage.StoredSession> sessions = databaseManager.getRecentSessions(30);
+        java.time.format.DateTimeFormatter fmt = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                .withZone(java.time.ZoneId.systemDefault());
+
+        for (com.modlens.desktop.storage.StoredSession s : sessions) {
+            String dateStr = s.startedAtMs() > 0 ? fmt.format(java.time.Instant.ofEpochMilli(s.startedAtMs())) : "Unknown";
+            String bootStr = s.totalBootDurationMs() > 0 ? String.format("%.1f s", s.totalBootDurationMs() / 1000.0) : "--";
+            historicalSessionsTableModel.addRow(new Object[]{
+                    s.sessionId(),
+                    dateStr,
+                    s.minecraftVersion(),
+                    s.loader(),
+                    s.modCount() + " mods",
+                    s.avgFps() > 0 ? String.format("%.0f", s.avgFps()) : "--",
+                    s.avgMspt() > 0 ? String.format("%.1f ms", s.avgMspt()) : "--",
+                    bootStr
+            });
+        }
     }
 
     private void initUI() {
@@ -218,9 +264,16 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         connectButton.setEnabled(false);
         connectButton.addActionListener(e -> toggleConnection());
 
+        JButton exportReportButton = new JButton("Export Report");
+        exportReportButton.setFont(new Font("Segoe UI", Font.BOLD, 11));
+        exportReportButton.setForeground(new Color(88, 166, 255));
+        exportReportButton.setToolTipText("Export session performance, diagnostics, and benchmarks to HTML or Markdown");
+        exportReportButton.addActionListener(e -> triggerExportReport());
+
         controlsPanel.add(statusBadge);
         controlsPanel.add(discoverButton);
         controlsPanel.add(connectButton);
+        controlsPanel.add(exportReportButton);
 
         panel.add(titlePanel, BorderLayout.WEST);
         panel.add(controlsPanel, BorderLayout.EAST);
@@ -327,14 +380,59 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         modsPanel.add(new JScrollPane(modsTable), BorderLayout.CENTER);
         mainTabs.addTab("Detected Mods", modsPanel);
 
-        // Tab 4: Session Details
+        // Tab 5: Session Metadata & History (SQLite Persistence)
+        mainTabs.addTab("Session & History", createSessionTab());
+
+        return mainTabs;
+    }
+
+    private JPanel createSessionTab() {
+        JPanel panel = new JPanel(new BorderLayout(0, 10));
+        panel.setBorder(new EmptyBorder(10, 10, 10, 10));
+
+        // Top: Active session
+        JPanel activePanel = new JPanel(new BorderLayout(0, 6));
+        activePanel.setBorder(BorderFactory.createTitledBorder("Active Minecraft Session"));
         sessionDetailsArea = new JTextArea();
         sessionDetailsArea.setEditable(false);
         sessionDetailsArea.setFont(new Font("Consolas", Font.PLAIN, 13));
         sessionDetailsArea.setText("No active session connected.\nClick 'Discover Instance' to find running Minecraft instances.");
-        mainTabs.addTab("Session Metadata", new JScrollPane(sessionDetailsArea));
+        activePanel.add(new JScrollPane(sessionDetailsArea), BorderLayout.CENTER);
 
-        return mainTabs;
+        // Bottom: Historical sessions
+        JPanel historyPanel = new JPanel(new BorderLayout(0, 6));
+        historyPanel.setBorder(BorderFactory.createTitledBorder("Historical Sessions (SQLite Storage: ~/.modlens/modlens.db)"));
+
+        JPanel historyBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        JButton refreshHistoryBtn = new JButton("Refresh History");
+        refreshHistoryBtn.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        refreshHistoryBtn.addActionListener(e -> loadHistoricalSessions());
+
+        JLabel historyNote = new JLabel("Past sessions recorded automatically across Minecraft restarts.");
+        historyNote.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        historyNote.setForeground(Color.GRAY);
+
+        historyBar.add(refreshHistoryBtn);
+        historyBar.add(historyNote);
+        historyPanel.add(historyBar, BorderLayout.NORTH);
+
+        historicalSessionsTableModel = new DefaultTableModel(
+                new String[]{"Session ID", "Started", "MC Version", "Loader", "Mods", "Avg FPS", "Avg MSPT", "Boot Time"}, 0) {
+            @Override
+            public boolean isCellEditable(int row, int col) {
+                return false;
+            }
+        };
+        JTable historyTable = new JTable(historicalSessionsTableModel);
+        historyTable.setFillsViewportHeight(true);
+        historyTable.setRowHeight(22);
+        historyPanel.add(new JScrollPane(historyTable), BorderLayout.CENTER);
+
+        JSplitPane splitPane = new JSplitPane(JSplitPane.VERTICAL_SPLIT, activePanel, historyPanel);
+        splitPane.setDividerLocation(180);
+        splitPane.setResizeWeight(0.35);
+        panel.add(splitPane, BorderLayout.CENTER);
+        return panel;
     }
 
     /**
@@ -624,6 +722,12 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         );
 
         List<DiagnosticFinding> findings = diagnosticEngine.analyze(context);
+
+        if (currentSession != null) {
+            for (DiagnosticFinding finding : findings) {
+                databaseManager.saveFinding(currentSession.sessionId(), finding);
+            }
+        }
 
         SwingUtilities.invokeLater(() -> {
             allFindings.clear();
@@ -1282,7 +1386,68 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         return panel;
     }
 
+    private void triggerExportReport() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Export Modlens Performance Report");
+        String defaultName = "modlens-report-" + System.currentTimeMillis() + ".html";
+        chooser.setSelectedFile(new java.io.File(defaultName));
 
+        javax.swing.filechooser.FileNameExtensionFilter htmlFilter =
+                new javax.swing.filechooser.FileNameExtensionFilter("HTML Report (*.html)", "html");
+        javax.swing.filechooser.FileNameExtensionFilter mdFilter =
+                new javax.swing.filechooser.FileNameExtensionFilter("Markdown Report (*.md)", "md");
+        chooser.addChoosableFileFilter(htmlFilter);
+        chooser.addChoosableFileFilter(mdFilter);
+        chooser.setFileFilter(htmlFilter);
+
+        int result = chooser.showSaveDialog(this);
+        if (result != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        java.io.File selectedFile = chooser.getSelectedFile();
+        boolean isMarkdown = selectedFile.getName().toLowerCase().endsWith(".md") ||
+                chooser.getFileFilter() == mdFilter;
+
+        if (isMarkdown && !selectedFile.getName().toLowerCase().endsWith(".md")) {
+            selectedFile = new java.io.File(selectedFile.getAbsolutePath() + ".md");
+        } else if (!isMarkdown && !selectedFile.getName().toLowerCase().endsWith(".html")) {
+            selectedFile = new java.io.File(selectedFile.getAbsolutePath() + ".html");
+        }
+
+        List<MetricSample> samplesSnapshot;
+        synchronized (accumulatedTelemetry) {
+            samplesSnapshot = new ArrayList<>(accumulatedTelemetry);
+        }
+        TelemetryWindowSummary summary = TelemetryWindowSummary.fromSamples(samplesSnapshot);
+
+        com.modlens.desktop.export.SessionReportData reportData = new com.modlens.desktop.export.SessionReportData(
+                currentEnvironment,
+                summary,
+                latestStartupReport,
+                latestProfilingReport,
+                new ArrayList<>(allFindings),
+                new ArrayList<>(recordedBenchmarks),
+                System.currentTimeMillis()
+        );
+
+        try {
+            if (isMarkdown) {
+                com.modlens.desktop.export.ReportExporter.exportToMarkdown(reportData, selectedFile.toPath());
+            } else {
+                com.modlens.desktop.export.ReportExporter.exportToHtml(reportData, selectedFile.toPath());
+            }
+            JOptionPane.showMessageDialog(this,
+                    "Report successfully exported to:\n" + selectedFile.getAbsolutePath(),
+                    "Export Successful",
+                    JOptionPane.INFORMATION_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this,
+                    "Failed to export report:\n" + ex.getMessage(),
+                    "Export Error",
+                    JOptionPane.ERROR_MESSAGE);
+        }
+    }
 
     private void triggerStartBenchmark() {
         if (client == null || !client.isOpen()) {
@@ -1374,8 +1539,17 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     }
 
     private void addBenchmarkResult(com.modlens.core.benchmark.BenchmarkResult result) {
+        addBenchmarkResult(result, true);
+    }
+
+    private void addBenchmarkResult(com.modlens.core.benchmark.BenchmarkResult result, boolean saveToDb) {
         if (result == null) return;
         recordedBenchmarks.add(result);
+
+        if (saveToDb) {
+            String sid = currentSession != null ? currentSession.sessionId() : "offline";
+            databaseManager.saveBenchmarkRun(sid, result);
+        }
 
         benchmarkHistoryTableModel.addRow(new Object[]{
                 result.benchmarkId(),
@@ -1391,8 +1565,10 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         compareBaselineCombo.addItem(itemLabel);
         compareTargetCombo.addItem(itemLabel);
 
-        // Switch to the Benchmarks tab
-        mainTabs.setSelectedIndex(3);
+        // Switch to the Benchmarks tab for live completed benchmarks
+        if (saveToDb) {
+            mainTabs.setSelectedIndex(3);
+        }
 
         // Auto-select baseline and target if at least 2 runs exist
         if (recordedBenchmarks.size() >= 2) {
@@ -1652,7 +1828,21 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
 
     @Override
     public void onHandshakeAuthenticated(EnvironmentInfo env) {
+        this.currentEnvironment = env;
+        if (currentSession != null) {
+            databaseManager.saveOrUpdateSession(
+                    currentSession.sessionId(),
+                    currentSession.startedAtEpochMs(),
+                    env.minecraftVersion(),
+                    env.loaderName() + " " + env.loaderVersion(),
+                    env.installedMods().size(),
+                    -1.0,
+                    -1.0,
+                    latestStartupReport != null ? latestStartupReport.totalBootDurationMs() : -1L
+            );
+        }
         SwingUtilities.invokeLater(() -> {
+            loadHistoricalSessions();
             statusBadge.setText("  CONNECTED (MC " + env.minecraftVersion() + ")  ");
             statusBadge.setBackground(new Color(40, 140, 60));
             connectButton.setText("Disconnect");
@@ -1764,7 +1954,20 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     @Override
     public void onStartupReportReceived(com.modlens.core.startup.StartupReport report) {
         this.latestStartupReport = report;
+        if (currentSession != null && currentEnvironment != null) {
+            databaseManager.saveOrUpdateSession(
+                    currentSession.sessionId(),
+                    currentSession.startedAtEpochMs(),
+                    currentEnvironment.minecraftVersion(),
+                    currentEnvironment.loaderName() + " " + currentEnvironment.loaderVersion(),
+                    currentEnvironment.installedMods().size(),
+                    -1.0,
+                    -1.0,
+                    report.totalBootDurationMs()
+            );
+        }
         SwingUtilities.invokeLater(() -> {
+            loadHistoricalSessions();
             updateStartupUI(report);
             runDiagnostics();
         });
@@ -1787,6 +1990,26 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             if (accumulatedTelemetry.size() > 2000) {
                 accumulatedTelemetry.subList(0, accumulatedTelemetry.size() - 2000).clear();
             }
+        }
+
+        long now = System.currentTimeMillis();
+        if (now - lastDbSessionUpdate > 10_000 && currentSession != null && currentEnvironment != null) {
+            lastDbSessionUpdate = now;
+            List<MetricSample> snapshot;
+            synchronized (accumulatedTelemetry) {
+                snapshot = new ArrayList<>(accumulatedTelemetry);
+            }
+            TelemetryWindowSummary summary = TelemetryWindowSummary.fromSamples(snapshot);
+            databaseManager.saveOrUpdateSession(
+                    currentSession.sessionId(),
+                    currentSession.startedAtEpochMs(),
+                    currentEnvironment.minecraftVersion(),
+                    currentEnvironment.loaderName() + " " + currentEnvironment.loaderVersion(),
+                    currentEnvironment.installedMods().size(),
+                    summary.avgFps(),
+                    summary.avgMspt(),
+                    latestStartupReport != null ? latestStartupReport.totalBootDurationMs() : -1L
+            );
         }
 
         SwingUtilities.invokeLater(() -> {

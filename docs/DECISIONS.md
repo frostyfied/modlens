@@ -210,6 +210,24 @@ This document tracks significant technical and architectural choices made for Mo
   - Automated flight eliminates human movement inconsistency.
   - Works safely in any world without altering blocks or saving corrupt state.
 
+---
+
+## ADR 013: Session History SQLite Storage and Standalone Report Export
+
+- **Date:** 2026-11-16
+- **Status:** Accepted
+- **Context:**
+  Modlens users test performance across multiple Minecraft restarts, modpack iterations, and config tweaks. Without local persistence, diagnostic history and benchmark results vanish when the desktop app is closed. Additionally, users need a way to share performance analyses with mod developers or community discords without requiring others to install Modlens.
+- **Decision:**
+  - Embed SQLite storage via `org.xerial:sqlite-jdbc` exclusively in the `:desktop` application, keeping the database at `~/.modlens/modlens.db`.
+  - Maintain a zero-dependency footprint on the Minecraft mod side: `:neoforge` and `:core` do not depend on SQLite or JDBC, ensuring the mod JAR remains ultra-lightweight (< 250 KB) without native binaries.
+  - Automatically persist session metadata, diagnostic findings, and completed benchmark runs.
+  - Reload historical benchmark runs and recent sessions automatically upon desktop launch.
+  - Implement `ReportExporter` to generate self-contained, standalone HTML reports (with modern dark-mode responsive styling) and Markdown documents capturing full environment details, telemetry summaries, startup waterfalls, diagnostic findings with evidence, and benchmark histories.
+- **Consequences:**
+  - Complete history is preserved across Minecraft and desktop application restarts.
+  - Users can export and share diagnostic reports instantly with one click.
+  - Zero performance impact or binary overhead on the Minecraft client/server process.
 
 
 

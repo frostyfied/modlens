@@ -108,6 +108,22 @@ The desktop application automatically discovers the running Minecraft session, a
 4. Click **Start Benchmark**. Modlens sets the weather to clear and time of day to noon, completes the 5s warm-up, and records for 30s.
 5. In the **A/B Comparative Studio** on the right, select **Run A (Baseline)** and **Run B (Target)** and click **Compare Runs** to inspect the performance delta, percentage gains/losses, and statistical verdict.
 
+### 9. Session History & SQLite Storage
+1. In the desktop app, navigate to the **"Session & History"** tab.
+2. Modlens automatically persists every Minecraft gameplay session, recorded benchmark run, and diagnostic finding into a local SQLite database (`~/.modlens/modlens.db`).
+3. View past sessions across Minecraft restarts, including Minecraft/loader versions, active mod count, average FPS, MSPT, and total startup duration.
+4. Benchmark runs from past sessions are automatically reloaded into the Benchmarks history table on launch.
+
+### 10. Exporting Diagnostic & Performance Reports
+1. Click the **"Export Report"** button in the top-right header of the desktop application.
+2. Choose between **HTML Report (*.html)** and **Markdown Report (*.md)** and select your destination file.
+3. Modlens generates a self-contained, beautifully styled dark-mode report containing:
+   - System & mod loader environment details.
+   - Live telemetry summary (MSPT, FPS, Heap, Chunks).
+   - Startup & loading breakdown (waterfall timings and slowest startup mod attribution).
+   - Diagnostic findings, measured evidence, and recommended solutions.
+   - Repeatable benchmark history.
+
 ---
 
 ## Roadmap
@@ -119,6 +135,6 @@ The desktop application automatically discovers the running Minecraft session, a
 - **Phase 4 (Completed):** Chunk and World-Generation Diagnostics — Separates new chunk generation (`isNewChunk()`) from storage reads, tracks disk save counts (`ChunkDataEvent.Save`), monitors chunk worker queue backlog (`ServerChunkCache.getPendingTasksCount()`), and diagnoses worker queue saturation via `WorldGenAndChunkRule`.
 - **Phase 4.5 (Completed):** Minecraft Startup & Loading Time Diagnostics — Automatic process launch detection, lifecycle phase timing, boot JFR CPU attribution for slowest startup mods, and diagnostic rule `StartupDelayRule`.
 - **Phase 5 (Completed):** Repeatable Benchmarks & Scenarios — Automated waypoint flight navigation, stationary simulation baseline, 1% low stutter analysis, and A/B comparison studio with statistical verdicts.
-- **Phase 6 (Next):** Product Expansion & Persistence — Session history storage (SQLite), report export, beginner/advanced view toggles, and multi-loader preparation.
+- **Phase 6 (Partial):** Session History & Report Export — Embedded SQLite persistence (`~/.modlens/modlens.db`) in `:desktop`, dual-format HTML and Markdown standalone report generation (`ReportExporter`).
 
 For full specifications, refer to [ARCHITECTURE.md](file:///D:/Projects/modlens/docs/ARCHITECTURE.md) and [PROJECT_PLAN.md](file:///D:/Projects/modlens/docs/PROJECT_PLAN.md).

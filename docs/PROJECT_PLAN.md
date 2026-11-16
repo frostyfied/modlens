@@ -363,17 +363,17 @@ Build one complete, small vertical slice before expanding into every diagnostic 
 
 **Exit condition:** Users can run a documented benchmark twice and understand how comparable the results are. *(Achieved: Verified on 2026-11-16)*
 
-### Phase 6 — Product expansion
+### Phase 6 — Product expansion [PARTIAL]
 
-- Beginner and advanced views
-- Session history and SQLite storage
-- Report export
-- More analysis categories
-- Optional Spark integration
-- Additional Minecraft versions
-- Fabric and other loader support
-- Platform-specific GPU/native profiling where justified
-- Packaging, update strategy, documentation, and release testing
+- [ ] Beginner and advanced views
+- [x] Session history and SQLite storage (`DatabaseManager` in `:desktop` persisting sessions, diagnostic findings, and benchmark runs into `~/.modlens/modlens.db`)
+- [x] Report export (`ReportExporter` generating self-contained HTML and Markdown performance diagnostics reports)
+- [ ] More analysis categories
+- [ ] Optional Spark integration
+- [ ] Additional Minecraft versions
+- [ ] Fabric and other loader support
+- [ ] Platform-specific GPU/native profiling where justified
+- [ ] Packaging, update strategy, documentation, and release testing
 
 ## 9. First milestone: what to build now
 

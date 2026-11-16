@@ -16,6 +16,7 @@ dependencies {
     implementation(project(":core"))
     implementation("org.java-websocket:Java-WebSocket:1.5.7")
     implementation("com.formdev:flatlaf:3.8")
+    implementation("org.xerial:sqlite-jdbc:3.47.2.0")
 
     testImplementation(project(":neoforge"))
     testImplementation(platform("org.junit:junit-bom:5.11.4"))

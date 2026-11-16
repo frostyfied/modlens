@@ -230,6 +230,21 @@ Modlens provides automated, reproducible benchmarks to support objective A/B per
    - **Corridor Pre-Generation Option:** Pre-loads all chunks along the flight corridor during warmup, guaranteeing repeated runs test chunk loading/rendering rather than fresh terrain generation.
    - **Weather & Time Normalization:** Normalizes time of day to noon (`6000L`) and clears rain/thunder for identical lighting.
 
+---
+
+## 10. Persistence & Report Export Subsystem
+
+Modlens features local-first, zero-cloud persistence and export capabilities:
+
+1. **Desktop SQLite Storage (`~/.modlens/modlens.db`):**
+   - **Zero Mod Footprint:** Managed exclusively by `:desktop` via `sqlite-jdbc`. The Minecraft mod JAR does not package SQLite native binaries or depend on JDBC, keeping the mod lightweight (< 250 KB) and non-intrusive.
+   - **Auto-Migrating Schema:** Automatically creates `sessions`, `diagnostic_findings`, and `benchmark_runs` tables on first launch.
+   - **Session Tracking:** Tracks historical gameplay sessions, Minecraft versions, loader versions, mod counts, average FPS/MSPT, peak heap, and boot time across game restarts.
+   - **Benchmark Persistence:** Benchmark runs and diagnostic findings are persisted and automatically restored to the Desktop UI upon subsequent launches.
+2. **Standalone Report Exporter (`ReportExporter`):**
+   - **Dual Format:** Exports complete session performance diagnostics to standalone, self-contained HTML (with embedded CSS and dark-mode styling) and clean Markdown.
+   - **Comprehensive Coverage:** Synthesizes environment metadata, telemetry summary metrics (MSPT, FPS, Heap, Chunks), startup phase/mod waterfall breakdown, diagnostic findings with evidence and recommendations, and repeatable benchmark comparison histories.
+   - **Export Trigger:** One-click "Export Report" button in the Desktop header with format selection dialog.
 
 
 
