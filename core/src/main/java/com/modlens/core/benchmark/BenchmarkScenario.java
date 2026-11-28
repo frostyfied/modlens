@@ -6,7 +6,7 @@ package com.modlens.core.benchmark;
 public enum BenchmarkScenario {
     IDLE_STATIONARY("Stationary Simulation Baseline", "Fixed camera and player position to evaluate baseline tick rhythm and render overhead without movement bias"),
     FLIGHT_WAYPOINT("Automated Waypoint Flight", "Camera travels smoothly along a fixed 3D trajectory to evaluate chunk loading and visual rendering"),
-    WORLD_GEN_STRESS("World Generation Stress", "Automated chunk radius pre-generation to evaluate generation throughput and worker thread backlog"),
+    WORLD_GEN_STRESS("World Generation Stress", "Request full chunks along a fixed corridor and measure time until each becomes available"),
     MANUAL_FREEPLAY("Manual Custom Gameplay", "Player-driven gameplay recording over a fixed time duration");
 
     private final String displayName;

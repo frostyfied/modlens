@@ -32,6 +32,14 @@ public class JfrController {
     private final Path profilesDir;
     private final ModlensLocalServer localServer;
     private final JfrParser parser;
+    private final ModAttributor attributor;
+    private boolean indexed;
+
+    private java.util.function.Consumer<ModAttributor> indexer = ignored -> {};
+
+    public void setIndexer(java.util.function.Consumer<ModAttributor> indexer) {
+        this.indexer = indexer;
+    }
 
     private Recording activeRecording = null;
     private String currentRecordingId = null;
@@ -43,7 +51,7 @@ public class JfrController {
         this.profilesDir = gameDir.resolve("modlens-profiles");
         this.localServer = Objects.requireNonNull(localServer, "localServer cannot be null");
 
-        ModAttributor attributor = new ModAttributor(environmentInfo.installedMods());
+        attributor = new ModAttributor(environmentInfo.installedMods());
         this.parser = new JfrParser(attributor);
 
         try {
@@ -77,7 +85,7 @@ public class JfrController {
 
             recording.setName(currentRecordingName);
             recording.enable("jdk.ExecutionSample").withPeriod(Duration.ofMillis(samplePeriodMs > 0 ? samplePeriodMs : 20));
-            recording.enable("jdk.GarbageCollection");
+            recording.enable("jdk.GCPhasePause");
             recording.setToDisk(true);
 
             recording.start();
@@ -109,6 +117,7 @@ public class JfrController {
             LOGGER.info("[Modlens-Profiler] JFR recording dumped to {}", currentOutputPath);
 
             // Parse recording using core parser
+            if (!indexed) { indexer.accept(attributor); indexed = true; }
             ProfilingReport report = parser.parse(currentOutputPath, currentRecordingId, currentRecordingName);
 
             LOGGER.info("[Modlens-Profiler] Report generated: {} CPU samples, {} hotspots, {} GC pauses",

@@ -24,12 +24,14 @@ public record BenchmarkConfig(
         if (benchmarkId == null || benchmarkId.isBlank()) {
             benchmarkId = UUID.randomUUID().toString().substring(0, 8);
         }
+        Objects.requireNonNull(scenario, "scenario");
         testName = testName == null || testName.isBlank() ? scenario.getDisplayName() : testName;
-        warmupDurationSec = Math.max(0, warmupDurationSec);
-        testDurationSec = Math.max(5, testDurationSec);
-        if (flightDistanceBlocks <= 0) {
+        warmupDurationSec = Math.clamp(warmupDurationSec, 0, 600);
+        testDurationSec = Math.clamp(testDurationSec, 5, 600);
+        if (!Double.isFinite(flightDistanceBlocks) || flightDistanceBlocks <= 0) {
             flightDistanceBlocks = 300.0;
         }
+        flightDistanceBlocks = Math.min(8192, flightDistanceBlocks);
     }
 
     public BenchmarkConfig(

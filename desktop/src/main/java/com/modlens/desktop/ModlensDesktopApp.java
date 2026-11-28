@@ -1,6 +1,6 @@
 package com.modlens.desktop;
 
-import com.formdev.flatlaf.FlatDarkLaf;
+import com.formdev.flatlaf.FlatLightLaf;
 import com.modlens.desktop.ui.DashboardWindow;
 
 import javax.swing.SwingUtilities;
@@ -12,10 +12,20 @@ import javax.swing.UIManager;
 public class ModlensDesktopApp {
 
     public static void main(String[] args) {
-        // Initialize modern dark theme
+        // Apply the desktop palette before constructing any components.
         try {
-            FlatDarkLaf.setup();
-            UIManager.put("Button.arc", 8);
+            FlatLightLaf.setup();
+            UIManager.put("defaultFont", new java.awt.Font("Segoe UI", java.awt.Font.PLAIN, 13));
+            UIManager.put("Panel.background", java.awt.Color.decode("#F6F7F4"));
+            UIManager.put("Label.foreground", java.awt.Color.decode("#202923"));
+            UIManager.put("Table.foreground", java.awt.Color.BLACK);
+            UIManager.put("Table.selectionForeground", java.awt.Color.BLACK);
+            UIManager.put("Table.selectionBackground", java.awt.Color.decode("#E3ECDF"));
+            UIManager.put("Table.selectionInactiveBackground", java.awt.Color.decode("#E9F1E7"));
+            UIManager.put("TableHeader.background", java.awt.Color.decode("#F2F5F0"));
+            UIManager.put("Table.rowHeight", 32);
+            UIManager.put("Component.focusColor", java.awt.Color.decode("#48704E"));
+            UIManager.put("Button.arc", 6);
             UIManager.put("Component.arc", 8);
             UIManager.put("ProgressBar.arc", 8);
         } catch (Exception e) {
@@ -28,8 +38,8 @@ public class ModlensDesktopApp {
         SwingUtilities.invokeLater(() -> {
             DashboardWindow dashboard = new DashboardWindow();
             dashboard.setVisible(true);
-            // Attempt auto-discovery immediately
-            dashboard.autoDiscoverAndConnect();
+            // Attempt auto-discovery immediately without modal popup if Minecraft is offline
+            dashboard.autoDiscoverAndConnect(false);
         });
     }
 }

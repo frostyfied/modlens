@@ -29,9 +29,28 @@ public record ProfilingReport(
         List<ExecutionHotspot> topHotspots,
         List<GcPauseEvent> gcPauses,
         double totalGcPauseMs,
-        Map<String, Long> samplesByMod
+        Map<String, Long> samplesByMod,
+        List<StackBucket> stacks
 ) {
+    public record StackBucket(long epochSecond, String thread, String leafOwner, String nearestMod, long samples) {}
+
+    public ProfilingReport(
+        String recordingId,
+        String recordingName,
+        long startedAtEpochMs,
+        long stoppedAtEpochMs,
+        long durationMs,
+        long totalExecutionSamples,
+        List<ExecutionHotspot> topHotspots,
+        List<GcPauseEvent> gcPauses,
+        double totalGcPauseMs,
+        Map<String, Long> samplesByMod) {
+        this(recordingId, recordingName, startedAtEpochMs, stoppedAtEpochMs, durationMs,
+                totalExecutionSamples, topHotspots, gcPauses, totalGcPauseMs, samplesByMod, List.of());
+    }
+
     public ProfilingReport {
+        stacks = stacks == null ? List.of() : List.copyOf(stacks);
         Objects.requireNonNull(recordingId, "recordingId cannot be null");
         Objects.requireNonNull(recordingName, "recordingName cannot be null");
         topHotspots = topHotspots == null ? Collections.emptyList() : List.copyOf(topHotspots);

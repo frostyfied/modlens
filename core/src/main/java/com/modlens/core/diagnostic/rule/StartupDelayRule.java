@@ -106,7 +106,7 @@ public class StartupDelayRule implements DiagnosticRule {
             recommendation = new DiagnosticRecommendation(
                     "Ensure Minecraft is installed on an NVMe/SSD drive and check for memory pressure during asset baking.",
                     "Loading took " + String.format("%.1f", totalSeconds) + " seconds. Asset baking and classloading on slow disks or low memory allocations can cause heavy JVM pauses during startup.",
-                    "Review the phase breakdown in the 'Startup & Loading' tab to identify whether delay was in JVM bootstrap, mod setup, or texture baking.",
+                    "Review the phase breakdown in the 'Startup & Loading' tab to locate the longest observed lifecycle interval.",
                     "High-resolution resource packs and complex 3D mod models increase texture stitching and model baking times."
             );
         }

@@ -232,7 +232,7 @@ class DiagnosticRulesTest {
         DiagnosticFinding finding = findingOpt.get();
         assertEquals(com.modlens.core.model.DiagnosticCategory.WORLD_GEN, finding.category());
         assertEquals(Severity.HIGH, finding.severity());
-        assertEquals(Confidence.HIGH, finding.confidence());
+        assertEquals(Confidence.MEDIUM, finding.confidence());
         assertTrue(finding.title().contains("Queue Saturation"));
         assertFalse(finding.evidence().isEmpty());
     }
@@ -260,7 +260,7 @@ class DiagnosticRulesTest {
         DiagnosticFinding finding = findingOpt.get();
         assertEquals(com.modlens.core.model.DiagnosticCategory.WORLD_GEN, finding.category());
         assertEquals(Severity.MEDIUM, finding.severity());
-        assertEquals(Confidence.HIGH, finding.confidence());
+        assertEquals(Confidence.MEDIUM, finding.confidence());
         assertTrue(finding.title().contains("Disk I/O Overhead"));
     }
 

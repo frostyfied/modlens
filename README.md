@@ -1,5 +1,8 @@
 # Modlens
 
+For the current build, paired Prism trials, dedicated server checks, and the feature-by-feature acceptance procedure, see [Testing Modlens](docs/TESTING.md).
+
+
 **Modlens** is a performance diagnostic tool and Minecraft mod that identifies why modpacks experience low FPS, high tick times (MSPT), memory pressure, or world generation lag, and provides actionable, evidence-based recommendations.
 
 ---
@@ -124,6 +127,14 @@ The desktop application automatically discovers the running Minecraft session, a
    - Diagnostic findings, measured evidence, and recommended solutions.
    - Repeatable benchmark history.
 
+### 11. Mod Management & Safe Toggling
+1. In the desktop app, navigate to the **"Mods Manager"** tab.
+2. **Instance & Folder Discovery:** The app automatically discovers and populates instances from Prism Launcher, CurseForge, Modrinth, and standard `.minecraft`, or lets you browse to any custom mods folder with the directory selector and "Browse Folder..." dialog.
+3. **Comprehensive Mod Inventory:** Lists all available mods with visual status (`🟢 Enabled` vs `⚪ Disabled`), file sizes, last modified times, and persistent **Last Disabled** timestamps.
+4. **Process Safety Lock:** If Minecraft is running (verified through active WebSocket IPC or the OS process PID), mod toggling and batch actions are automatically locked (`🔒 LOCKED: Minecraft is running`) to protect against file corruption and JVM file-handle collisions. When Minecraft closes, the app automatically transitions to `🔓 UNLOCKED: Minecraft closed — Safe to enable or disable mods.`
+5. **Interactive Toggling & Batch Operations:** Toggle any selected mod via button or table double-click, or use "Enable All" and "Disable All" (which safely protects the Modlens mod from being disabled).
+6. **Persistent State History:** Mod state transitions and disabled timestamps are stored in SQLite (`mod_state_history`), keeping a permanent audit trail across app launches.
+
 ---
 
 ## Roadmap
@@ -135,6 +146,6 @@ The desktop application automatically discovers the running Minecraft session, a
 - **Phase 4 (Completed):** Chunk and World-Generation Diagnostics — Separates new chunk generation (`isNewChunk()`) from storage reads, tracks disk save counts (`ChunkDataEvent.Save`), monitors chunk worker queue backlog (`ServerChunkCache.getPendingTasksCount()`), and diagnoses worker queue saturation via `WorldGenAndChunkRule`.
 - **Phase 4.5 (Completed):** Minecraft Startup & Loading Time Diagnostics — Automatic process launch detection, lifecycle phase timing, boot JFR CPU attribution for slowest startup mods, and diagnostic rule `StartupDelayRule`.
 - **Phase 5 (Completed):** Repeatable Benchmarks & Scenarios — Automated waypoint flight navigation, stationary simulation baseline, 1% low stutter analysis, and A/B comparison studio with statistical verdicts.
-- **Phase 6 (Partial):** Session History & Report Export — Embedded SQLite persistence (`~/.modlens/modlens.db`) in `:desktop`, dual-format HTML and Markdown standalone report generation (`ReportExporter`).
+- **Phase 6 (Completed):** Session History, Report Export & Safe Mod Management — Embedded SQLite persistence (`~/.modlens/modlens.db`) in `:desktop`, dual-format HTML and Markdown standalone report generation (`ReportExporter`), automated launcher instance discovery (Prism, CurseForge, Modrinth, `.minecraft`), live safety process locks, and interactive mod enable/disable management with persistent disabled timestamps.
 
 For full specifications, refer to [ARCHITECTURE.md](file:///D:/Projects/modlens/docs/ARCHITECTURE.md) and [PROJECT_PLAN.md](file:///D:/Projects/modlens/docs/PROJECT_PLAN.md).

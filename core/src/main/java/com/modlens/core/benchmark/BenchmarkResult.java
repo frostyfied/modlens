@@ -43,8 +43,23 @@ public record BenchmarkResult(
         String dimension,
         String startCoordinates,
         int modCount,
-        List<String> installedModIds
+        List<String> installedModIds,
+        RunEvidence evidence
 ) {
+    /** Compatibility constructor for summary-only records. */
+    public BenchmarkResult(String benchmarkId, String testName, BenchmarkScenario scenario, long startedEpochMs,
+                           long durationMs, int serverTickCount, int renderFrameCount, double avgFps,
+                           double minFps, double maxFps, double p5Fps, double p1LowFps, double p01LowFps,
+                           double avgMspt, double p50Mspt, double p95Mspt, double p99Mspt, double maxMspt,
+                           long peakHeapBytes, long avgHeapBytes, int generatedChunks, int loadedChunks,
+                           String worldSeed, String dimension, String startCoordinates, int modCount,
+                           List<String> installedModIds) {
+        this(benchmarkId, testName, scenario, startedEpochMs, durationMs, serverTickCount, renderFrameCount,
+                avgFps, minFps, maxFps, p5Fps, p1LowFps, p01LowFps, avgMspt, p50Mspt, p95Mspt, p99Mspt,
+                maxMspt, peakHeapBytes, avgHeapBytes, generatedChunks, loadedChunks, worldSeed, dimension,
+                startCoordinates, modCount, installedModIds, null);
+    }
+
     public BenchmarkResult {
         installedModIds = installedModIds == null ? Collections.emptyList() : List.copyOf(installedModIds);
     }

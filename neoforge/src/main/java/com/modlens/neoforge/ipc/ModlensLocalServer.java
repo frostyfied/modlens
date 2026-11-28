@@ -158,9 +158,9 @@ public class ModlensLocalServer extends WebSocketServer {
         } else if (msg.type() == MessageType.START_BENCHMARK && benchmarkRunner != null) {
             com.modlens.core.benchmark.BenchmarkConfig config =
                     JsonCodec.fromJson(msg.payloadJson(), com.modlens.core.benchmark.BenchmarkConfig.class);
-            benchmarkRunner.startBenchmark(config);
+            benchmarkRunner.requestStart(config);
         } else if (msg.type() == MessageType.CANCEL_BENCHMARK && benchmarkRunner != null) {
-            benchmarkRunner.cancelBenchmark();
+            benchmarkRunner.requestCancel();
         }
     }
 

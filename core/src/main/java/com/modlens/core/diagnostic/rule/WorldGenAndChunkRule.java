@@ -82,7 +82,7 @@ public class WorldGenAndChunkRule implements DiagnosticRule {
 
             String title = String.format("World Generation Queue Saturation (%d Pending Tasks, %d New Chunks)", maxTasks, genChunks);
             String explanation = String.format(
-                    "The server chunk generation system is overwhelmed with %d pending chunk tasks. %d new chunk(s) were generated from scratch while %d chunk(s) were loaded from storage. Terrain noise and structure placement are bottlenecking the server tick rate.",
+                    "The server chunk generation system is overwhelmed with %d pending chunk tasks. %d new chunk(s) were generated from scratch while %d chunk(s) were loaded from storage. Generation coincided with queued work. Profile worker stacks to identify the expensive stage.",
                     maxTasks, genChunks, diskLoadedChunks
             );
 
@@ -99,7 +99,7 @@ public class WorldGenAndChunkRule implements DiagnosticRule {
                     title,
                     explanation,
                     severity,
-                    Confidence.HIGH,
+                    Confidence.MEDIUM,
                     null,
                     evidenceList,
                     recommendation,
@@ -115,7 +115,7 @@ public class WorldGenAndChunkRule implements DiagnosticRule {
             evidenceList.add(new DiagnosticEvidence(
                     "Saved Chunks to Disk",
                     savedChunks + " chunks written",
-                    "Threshold: >= 30 concurrent chunk writes"
+                    "Threshold: >= 30 save events in the window"
             ));
             evidenceList.add(new DiagnosticEvidence(
                     "Server Tick Time (MSPT)",
@@ -125,7 +125,7 @@ public class WorldGenAndChunkRule implements DiagnosticRule {
 
             String title = String.format("Chunk Saving & Disk I/O Overhead (%d Chunks Written)", savedChunks);
             String explanation = String.format(
-                    "The server flushed %d modified chunks to disk in a short window, causing server tick latency to climb to %.1f ms.",
+                    "Recorded %d chunk save events in a window averaging %.1f ms per tick. Disk latency was not measured.",
                     savedChunks, avgMspt
             );
 
@@ -142,7 +142,7 @@ public class WorldGenAndChunkRule implements DiagnosticRule {
                     title,
                     explanation,
                     severity,
-                    Confidence.HIGH,
+                    Confidence.MEDIUM,
                     null,
                     evidenceList,
                     recommendation,

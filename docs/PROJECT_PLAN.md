@@ -368,6 +368,7 @@ Build one complete, small vertical slice before expanding into every diagnostic 
 - [ ] Beginner and advanced views
 - [x] Session history and SQLite storage (`DatabaseManager` in `:desktop` persisting sessions, diagnostic findings, and benchmark runs into `~/.modlens/modlens.db`)
 - [x] Report export (`ReportExporter` generating self-contained HTML and Markdown performance diagnostics reports)
+- [x] Safe Mod Management & File Toggling (Listing `.jar` and `.jar.disabled`, auto-detecting Prism/CurseForge/Modrinth/`.minecraft` instances, process safety locks when Minecraft is running, persistent "Last Disabled" timestamps in SQLite)
 - [ ] More analysis categories
 - [ ] Optional Spark integration
 - [ ] Additional Minecraft versions

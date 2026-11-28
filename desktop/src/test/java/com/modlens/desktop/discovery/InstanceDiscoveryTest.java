@@ -39,6 +39,9 @@ class InstanceDiscoveryTest {
         assertEquals(49152, session.port());
         assertEquals("1.21.1", session.minecraftVersion());
         assertEquals(9999, session.pid());
+        assertNotNull(session.sessionFilePath());
+        assertEquals(tempDir.toAbsolutePath().normalize(), session.getGameDirectory().toAbsolutePath().normalize());
+        assertEquals(tempDir.resolve("mods").toAbsolutePath().normalize(), session.getModsDirectory().toAbsolutePath().normalize());
     }
 
     @Test
@@ -47,5 +50,14 @@ class InstanceDiscoveryTest {
         Path missingFile = tempDir.resolve("does-not-exist.json");
         Optional<InstanceDiscovery.DiscoveredSession> sessionOpt = InstanceDiscovery.readSessionFile(missingFile);
         assertTrue(sessionOpt.isEmpty());
+    }
+
+    @Test
+    @DisplayName("Should find known instances without throwing exceptions")
+    void shouldFindKnownInstances() {
+        assertDoesNotThrow(() -> {
+            var instances = InstanceDiscovery.findKnownInstances();
+            assertNotNull(instances);
+        });
     }
 }

@@ -3,11 +3,7 @@ package com.modlens.neoforge.collector;
 import com.modlens.core.buffer.TelemetryBuffer;
 import com.modlens.core.model.MetricSample;
 import com.modlens.core.model.MetricType;
-import net.minecraft.client.Minecraft;
-import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
 
 import java.util.Objects;
 
@@ -18,24 +14,23 @@ import java.util.Objects;
 public class ClientPerformanceCollector {
 
     private final TelemetryBuffer buffer;
-    private long tickCounter = 0;
+    private long windowStart;
+    private int frames;
 
     public ClientPerformanceCollector(TelemetryBuffer buffer) {
         this.buffer = Objects.requireNonNull(buffer, "buffer cannot be null");
     }
 
     @SubscribeEvent
-    public void onClientTick(ClientTickEvent.Post event) {
-        tickCounter++;
-        // Sample FPS every 10 ticks (~twice a second) to avoid duplicate metric noise
-        if (tickCounter % 10 == 0) {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc != null) {
-                int fps = mc.getFps();
-                if (fps > 0) {
-                    buffer.offer(MetricSample.now(MetricType.FPS, fps));
-                }
-            }
+    public void onFrame(net.neoforged.neoforge.client.event.RenderFrameEvent.Post event) {
+        long now = System.nanoTime();
+        if (windowStart == 0) { windowStart = now; return; }
+        frames++;
+        long elapsed = now - windowStart;
+        if (elapsed >= 500_000_000L) {
+            buffer.offer(MetricSample.now(MetricType.FPS, frames * 1e9 / elapsed));
+            frames = 0;
+            windowStart = now;
         }
     }
 }

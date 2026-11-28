@@ -19,7 +19,12 @@ import com.modlens.core.profiler.model.ProfilingReport;
 import com.modlens.core.protocol.RecordingStatusPayload;
 import com.modlens.desktop.client.ModlensClient;
 import com.modlens.desktop.client.ModlensClientListener;
+import com.modlens.desktop.discovery.DiscoveredInstance;
 import com.modlens.desktop.discovery.InstanceDiscovery;
+import com.modlens.desktop.mods.BatchToggleResult;
+import com.modlens.desktop.mods.ModFileEntry;
+import com.modlens.desktop.mods.ModFileManager;
+import com.modlens.desktop.mods.ModToggleResult;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -29,6 +34,9 @@ import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
 import java.awt.*;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -59,7 +67,15 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     private JLabel worldValueLabel;
 
     // Tabs
-    private JTabbedPane mainTabs;
+    private final CardLayout pageLayout = new CardLayout();
+    private final JPanel pages = new JPanel(pageLayout);
+    private final Map<String, JButton> destinations = new java.util.LinkedHashMap<>();
+    private final JLabel pageTitle = new JLabel();
+    private final JLabel instanceTitle = new JLabel("Local workspace");
+    private final Color railColor = Color.decode("#202923");
+    private final Image appMark = new ImageIcon(java.util.Objects.requireNonNull(
+            DashboardWindow.class.getResource("/com/modlens/desktop/modlens.png"))).getImage();
+    private ExperimentsPanel experiments;
 
     // Live Telemetry Tab components
     private DefaultTableModel telemetryTableModel;
@@ -77,6 +93,24 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     private TableRowSorter<DefaultTableModel> modsSorter;
     private JLabel modCountLabel;
     private JTextArea sessionDetailsArea;
+
+    // Mods Manager Tab Components
+    private JComboBox<DiscoveredInstance> instanceCombo;
+    private JLabel safetyLockBadge;
+    private JLabel modsSummaryLabel;
+    private DefaultTableModel modFilesTableModel;
+    private TableRowSorter<DefaultTableModel> modFilesSorter;
+    private JTable modFilesTable;
+    private JTextField modSearchField;
+    private JComboBox<String> modFilterCombo;
+    private JButton toggleModBtn;
+    private JButton enableAllModsBtn;
+    private JButton disableAllModsBtn;
+    private JButton openModsFolderBtn;
+    private JButton refreshModsBtn;
+    private JLabel modActionStatusLabel;
+    private Path activeModsDirectory;
+    private List<ModFileEntry> loadedModFiles = new ArrayList<>();
 
     // Profiling Tab components
     private JTextField profilingNameField;
@@ -147,10 +181,10 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     private JComboBox<String> compareBaselineCombo;
     private JComboBox<String> compareTargetCombo;
     private JLabel verdictLabel;
-    private JLabel compFpsLabel;
-    private JLabel compP1LowLabel;
-    private JLabel compMsptLabel;
-    private JLabel compP95MsptLabel;
+    private final DefaultTableModel comparisonRows = new DefaultTableModel(
+            new String[]{"Metric", "Baseline", "Candidate", "Change"}, 0) {
+        @Override public boolean isCellEditable(int row, int col) { return false; }
+    };
     private JTextArea compCaveatsArea;
     private JCheckBox pregenChunksCheck;
     private JCheckBox useCustomAnchorCheck;
@@ -167,11 +201,15 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     public DashboardWindow() {
         super("Modlens — Performance & Diagnostic Studio");
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(1180, 800);
+        setIconImages(java.util.stream.Stream.of(16, 24, 32, 48, 64, 128, 256)
+                .map(size -> appMark.getScaledInstance(size, size, Image.SCALE_SMOOTH)).toList());
+        setSize(1280, 850);
         setMinimumSize(new Dimension(950, 680));
         setLocationRelativeTo(null);
 
         initUI();
+        initModsManager();
+        restoreActiveTab();
         loadHistoricalData();
         startAutoListener();
 
@@ -216,68 +254,109 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     }
 
     private void initUI() {
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setBorder(new EmptyBorder(12, 12, 12, 12));
+        JPanel root = new JPanel(new BorderLayout());
+        JPanel rail = new JPanel();
+        rail.setLayout(new BoxLayout(rail, BoxLayout.Y_AXIS));
+        rail.setBackground(railColor);
+        rail.setPreferredSize(new Dimension(176, 0));
+        rail.setBorder(new EmptyBorder(20, 10, 16, 10));
+        JLabel brand = new JLabel("Modlens", new ImageIcon(appMark.getScaledInstance(30, 30, Image.SCALE_SMOOTH)), JLabel.LEFT);
+        brand.setIconTextGap(9);
+        brand.setForeground(Color.WHITE);
+        brand.setFont(brand.getFont().deriveFont(Font.BOLD, 23f));
+        rail.add(brand);
 
-        root.add(createHeaderPanel(), BorderLayout.NORTH);
-
-        JPanel centerPanel = new JPanel(new BorderLayout(10, 10));
-        centerPanel.add(createMetricCardsPanel(), BorderLayout.NORTH);
-        centerPanel.add(createTabsPanel(), BorderLayout.CENTER);
-        root.add(centerPanel, BorderLayout.CENTER);
-
-        setContentPane(root);
-    }
-
-    private JPanel createHeaderPanel() {
-        JPanel panel = new JPanel(new BorderLayout());
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(new Color(60, 63, 65), 1, true),
-                new EmptyBorder(10, 15, 10, 15)
-        ));
-
-        // Left title & subtitle
-        JPanel titlePanel = new JPanel(new GridLayout(2, 1, 0, 2));
-        JLabel titleLabel = new JLabel("MODLENS");
-        titleLabel.setFont(new Font("Segoe UI", Font.BOLD, 18));
-        titleLabel.setForeground(new Color(88, 166, 255));
-
-        JLabel subtitleLabel = new JLabel("Minecraft 1.21.1 Live Diagnostic & Profiling Console");
-        subtitleLabel.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        subtitleLabel.setForeground(Color.GRAY);
-        titlePanel.add(titleLabel);
-        titlePanel.add(subtitleLabel);
-
-        // Right controls
-        JPanel controlsPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
-        statusBadge = new JLabel("  DISCONNECTED  ");
-        statusBadge.setFont(new Font("Segoe UI", Font.BOLD, 11));
+        addGroup(rail, "Pack");
+        addPage(rail, "Mod library", createModsManagerTab());
+        addPage(rail, "Server pack", new ServerPackPanel(databaseManager, () -> activeModsDirectory));
+        addGroup(rail, "Measure");
+        JPanel live = new JPanel(new BorderLayout(0, 12));
+        live.add(createMetricCardsPanel(), BorderLayout.NORTH);
+        live.add(createTelemetryTab(), BorderLayout.CENTER);
+        addPage(rail, "Live session", live);
+        addPage(rail, "Benchmarks", createBenchmarkTab());
+        experiments = new ExperimentsPanel(result -> {
+            databaseManager.saveBenchmarkRun(result.benchmarkId(), result);
+            addBenchmarkResult(result, false);
+        });
+        addPage(rail, "Experiments", experiments);
+        addGroup(rail, "Inspect");
+        addPage(rail, "Findings", createFindingsTab());
+        addPage(rail, "CPU profiler", createProfilerTab());
+        addPage(rail, "Startup", createStartupTab());
+        addPage(rail, "Host processes", new HostProcessesPanel());
+        addGroup(rail, "Records");
+        addPage(rail, "Run history", createSessionTab());
+        rail.add(Box.createVerticalGlue());
+        statusBadge = new JLabel("Disconnected");
+        statusBadge.setForeground(Color.WHITE);
         statusBadge.setOpaque(true);
-        statusBadge.setBackground(new Color(70, 73, 75));
-        statusBadge.setForeground(Color.LIGHT_GRAY);
-        statusBadge.setBorder(new EmptyBorder(4, 8, 4, 8));
+        statusBadge.setBackground(railColor);
+        statusBadge.setBorder(new EmptyBorder(5, 9, 5, 9));
+        rail.add(statusBadge);
+        root.add(rail, BorderLayout.WEST);
 
-        discoverButton = new JButton("Discover Instance");
-        discoverButton.addActionListener(e -> autoDiscoverAndConnect());
-
+        JPanel workspace = new JPanel(new BorderLayout());
+        JPanel bar = new JPanel(new BorderLayout(8, 0));
+        bar.setBackground(Color.WHITE);
+        bar.setBorder(new EmptyBorder(8, 22, 8, 14));
+        bar.add(instanceTitle, BorderLayout.WEST);
+        JPanel tools = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        tools.setOpaque(false);
+        discoverButton = new JButton("Discover instance");
+        discoverButton.addActionListener(e -> autoDiscoverAndConnect(true));
         connectButton = new JButton("Connect");
         connectButton.setEnabled(false);
         connectButton.addActionListener(e -> toggleConnection());
+        JButton export = new JButton("Export report");
+        export.addActionListener(e -> triggerExportReport());
+        tools.add(discoverButton);
+        tools.add(connectButton);
+        tools.add(export);
+        bar.add(tools, BorderLayout.EAST);
+        workspace.add(bar, BorderLayout.NORTH);
+        JPanel content = new JPanel(new BorderLayout(0, 12));
+        content.setBorder(new EmptyBorder(16, 20, 14, 20));
+        pageTitle.setFont(pageTitle.getFont().deriveFont(Font.BOLD, 32f));
+        content.add(pageTitle, BorderLayout.NORTH);
+        content.add(pages, BorderLayout.CENTER);
+        workspace.add(content, BorderLayout.CENTER);
+        root.add(workspace, BorderLayout.CENTER);
+        setContentPane(root);
+    }
 
-        JButton exportReportButton = new JButton("Export Report");
-        exportReportButton.setFont(new Font("Segoe UI", Font.BOLD, 11));
-        exportReportButton.setForeground(new Color(88, 166, 255));
-        exportReportButton.setToolTipText("Export session performance, diagnostics, and benchmarks to HTML or Markdown");
-        exportReportButton.addActionListener(e -> triggerExportReport());
+    private void addGroup(JPanel rail, String name) {
+        JLabel label = new JLabel(name.toUpperCase(java.util.Locale.ROOT));
+        label.setBorder(new EmptyBorder(15, 9, 4, 0));
+        label.setFont(label.getFont().deriveFont(Font.BOLD, 11f));
+        label.setForeground(Color.decode("#B0BCB1"));
+        rail.add(label);
+    }
 
-        controlsPanel.add(statusBadge);
-        controlsPanel.add(discoverButton);
-        controlsPanel.add(connectButton);
-        controlsPanel.add(exportReportButton);
+    private void addPage(JPanel rail, String name, JComponent page) {
+        JButton button = new JButton(name);
+        button.setHorizontalAlignment(SwingConstants.LEFT);
+        button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
+        button.setAlignmentX(Component.LEFT_ALIGNMENT);
+        button.addActionListener(e -> showPage(name));
+        destinations.put(name, button);
+        rail.add(button);
+        pages.add(page, name);
+    }
 
-        panel.add(titlePanel, BorderLayout.WEST);
-        panel.add(controlsPanel, BorderLayout.EAST);
-        return panel;
+    private void showPage(String name) {
+        pageLayout.show(pages, name);
+        pageTitle.setText(name);
+        instanceTitle.setVisible(!name.equals("Server pack"));
+        destinations.forEach((key, button) -> {
+            boolean active = key.equals(name);
+            button.setForeground(Color.WHITE);
+            button.setBackground(active ? Color.decode("#344238") : railColor);
+            button.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(
+                    0, 3, 0, 0, active ? Color.decode("#D5ECAE") : railColor), new EmptyBorder(3, 9, 3, 4)));
+        });
+        databaseManager.saveAppSetting("last_active_tab", name);
+        if (name.equals("Mod library")) { updateSafetyLockState(); refreshModFiles(); }
     }
 
     private JPanel createMetricCardsPanel() {
@@ -316,7 +395,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     private JPanel createCustomCard(String title, JComponent centerComponent, String subtitle) {
         JPanel card = new JPanel(new BorderLayout(0, 6));
         card.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(new Color(60, 63, 65), 1, true),
+                new LineBorder(new Color(209, 216, 208), 1, true),
                 new EmptyBorder(10, 10, 10, 10)
         ));
 
@@ -334,30 +413,252 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         return card;
     }
 
-    private JTabbedPane createTabsPanel() {
-        mainTabs = new JTabbedPane();
+    private JComponent createModsManagerTab() {
+        JTabbedPane subTabs = new JTabbedPane();
+        subTabs.addTab("Mod Files (.jar / .jar.disabled)", createModFilesPanel());
+        subTabs.addTab("Active Runtime Mods", createRuntimeRegistryPanel());
+        return subTabs;
+    }
 
-        // Tab 0: Diagnostic Findings
-        mainTabs.addTab("Diagnostic Findings", createFindingsTab());
+    private JPanel createModFilesPanel() {
+        JPanel panel = new JPanel(new BorderLayout(0, 8));
+        panel.setBorder(new EmptyBorder(8, 8, 8, 8));
 
-        // Tab 1: Startup & Loading Diagnostics
-        mainTabs.addTab("Startup & Loading", createStartupTab());
+        // Top Controls Container
+        JPanel topContainer = new JPanel();
+        topContainer.setLayout(new BoxLayout(topContainer, BoxLayout.Y_AXIS));
 
-        // Tab 2: CPU Profiler & Hotspots
-        mainTabs.addTab("CPU Profiler & Hotspots", createProfilerTab());
+        // Row 1: Instance Directory Selector
+        JPanel dirRow = new JPanel(new BorderLayout(8, 0));
+        JLabel dirLabel = new JLabel("Instance / Mods Directory: ");
+        dirLabel.setFont(new Font("Segoe UI", Font.BOLD, 12));
 
-        // Tab 3: Repeatable Benchmarks & A/B Comparison
-        mainTabs.addTab("Repeatable Benchmarks", createBenchmarkTab());
+        instanceCombo = new JComboBox<>();
+        instanceCombo.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        instanceCombo.addActionListener(e -> {
+            DiscoveredInstance selected = (DiscoveredInstance) instanceCombo.getSelectedItem();
+            if (selected != null) {
+                activeModsDirectory = selected.modsDirectory();
+                instanceTitle.setText(selected.name() + "  /  Local instance");
+                databaseManager.saveAppSetting("selected_instance_mods_path", activeModsDirectory.toAbsolutePath().toString());
+                databaseManager.saveAppSetting("selected_instance_name", selected.name());
+                refreshModFiles();
+            }
+        });
 
-        // Tab 4: Live Telemetry with Sorting and Unit Filters
-        mainTabs.addTab("Live Telemetry Stream", createTelemetryTab());
+        JPanel dirButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        JButton browseBtn = new JButton("Browse Folder...");
+        browseBtn.addActionListener(e -> chooseCustomModsFolder());
+        openModsFolderBtn = new JButton("Open folder");
+        openModsFolderBtn.addActionListener(e -> openActiveFolderInExplorer());
+        refreshModsBtn = new JButton("Refresh");
+        refreshModsBtn.addActionListener(e -> {
+            updateSafetyLockState();
+            refreshModFiles();
+        });
 
-        // Tab 3: Installed Mods
+        dirButtons.add(browseBtn);
+        dirButtons.add(openModsFolderBtn);
+        dirButtons.add(refreshModsBtn);
+
+        dirRow.add(dirLabel, BorderLayout.WEST);
+        dirRow.add(instanceCombo, BorderLayout.CENTER);
+        dirRow.add(dirButtons, BorderLayout.EAST);
+        dirRow.setBorder(new EmptyBorder(0, 0, 6, 0));
+        topContainer.add(dirRow);
+
+        // Row 2: Safety Lock Status Banner
+        safetyLockBadge = new JLabel("  Checking Minecraft process status...", SwingConstants.LEFT);
+        safetyLockBadge.setOpaque(true);
+        safetyLockBadge.setFont(new Font("Segoe UI", Font.BOLD, 12));
+        safetyLockBadge.setBorder(BorderFactory.createCompoundBorder(
+                new LineBorder(new Color(60, 60, 60)),
+                new EmptyBorder(7, 10, 7, 10)
+        ));
+        JPanel bannerPanel = new JPanel(new BorderLayout());
+        bannerPanel.add(safetyLockBadge, BorderLayout.CENTER);
+        bannerPanel.setBorder(new EmptyBorder(0, 0, 6, 0));
+        topContainer.add(bannerPanel);
+
+        // Row 3: Filter & Search Bar
+        JPanel filterRow = new JPanel(new BorderLayout(8, 0));
+        JPanel leftFilter = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        leftFilter.add(new JLabel("Filter:"));
+        modFilterCombo = new JComboBox<>(new String[]{"All Mods", "Enabled Only", "Disabled Only"});
+        modFilterCombo.addActionListener(e -> applyModsFilter());
+        leftFilter.add(modFilterCombo);
+
+        modSearchField = new JTextField();
+        modSearchField.putClientProperty("JTextField.placeholderText", "Search mod name or JAR filename...");
+        modSearchField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+            public void insertUpdate(javax.swing.event.DocumentEvent e) { applyModsFilter(); }
+            public void removeUpdate(javax.swing.event.DocumentEvent e) { applyModsFilter(); }
+            public void changedUpdate(javax.swing.event.DocumentEvent e) { applyModsFilter(); }
+        });
+
+        modsSummaryLabel = new JLabel("0 mods");
+        modsSummaryLabel.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        modsSummaryLabel.setForeground(Color.DARK_GRAY);
+
+        filterRow.add(leftFilter, BorderLayout.WEST);
+        filterRow.add(modSearchField, BorderLayout.CENTER);
+        filterRow.add(modsSummaryLabel, BorderLayout.EAST);
+        topContainer.add(filterRow);
+
+        panel.add(topContainer, BorderLayout.NORTH);
+
+        // Center: Mod Files Table
+        String[] columns = new String[]{"Status", "Mod File", "File Size", "Last Disabled", "Last Modified"};
+        modFilesTableModel = new DefaultTableModel(columns, 0) {
+            @Override
+            public boolean isCellEditable(int row, int column) {
+                return false;
+            }
+        };
+        modFilesTable = new JTable(modFilesTableModel) {
+            @Override
+            public String getToolTipText(java.awt.event.MouseEvent e) {
+                int row = rowAtPoint(e.getPoint());
+                int col = columnAtPoint(e.getPoint());
+                if (row >= 0 && col >= 0 && convertColumnIndexToModel(col) == 0) {
+                    boolean isRunning = ModFileManager.isMinecraftRunning(currentSession, client);
+                    if (isRunning) {
+                        return "🔒 LOCKED: Minecraft is running — Cannot toggle mods";
+                    }
+                    Object val = getValueAt(row, col);
+                    String status = val != null ? val.toString() : "";
+                    return status.contains("Enabled")
+                            ? "Click to disable this mod (.jar -> .jar.disabled)"
+                            : "Click to enable this mod (.jar.disabled -> .jar)";
+                }
+                return super.getToolTipText(e);
+            }
+        };
+        modFilesSorter = new TableRowSorter<>(modFilesTableModel);
+        modFilesTable.setRowSorter(modFilesSorter);
+        modFilesTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        modFilesTable.setRowHeight(24);
+
+        // Column sizing
+        modFilesTable.getColumnModel().getColumn(0).setPreferredWidth(100);
+        modFilesTable.getColumnModel().getColumn(0).setMaxWidth(130);
+        modFilesTable.getColumnModel().getColumn(1).setPreferredWidth(380);
+        modFilesTable.getColumnModel().getColumn(2).setPreferredWidth(90);
+        modFilesTable.getColumnModel().getColumn(2).setMaxWidth(120);
+        modFilesTable.getColumnModel().getColumn(3).setPreferredWidth(160);
+        modFilesTable.getColumnModel().getColumn(3).setMaxWidth(190);
+        modFilesTable.getColumnModel().getColumn(4).setPreferredWidth(160);
+        modFilesTable.getColumnModel().getColumn(4).setMaxWidth(190);
+
+        // Custom Cell Styling
+        modFilesTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
+            @Override
+            public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int col) {
+                Component c = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, col);
+                String valStr = String.valueOf(value);
+                if (col == 0) {
+                    setHorizontalAlignment(SwingConstants.CENTER);
+                    if (valStr.contains("Enabled")) {
+                        setForeground(new Color(49, 94, 67));
+                        setFont(getFont().deriveFont(Font.BOLD));
+                    } else {
+                        setForeground(Color.DARK_GRAY);
+                        setFont(getFont().deriveFont(Font.PLAIN));
+                    }
+                } else if (col == 2) {
+                    setHorizontalAlignment(SwingConstants.RIGHT);
+                    setForeground(isSelected ? table.getSelectionForeground() : table.getForeground());
+                } else if (col == 3) {
+                    setHorizontalAlignment(SwingConstants.CENTER);
+                    if (!valStr.equals("Never") && !valStr.equals("—")) {
+                        setForeground(new Color(135, 88, 12));
+                    } else {
+                        setForeground(isSelected ? table.getSelectionForeground() : new Color(120, 120, 120));
+                    }
+                } else if (col == 4) {
+                    setHorizontalAlignment(SwingConstants.CENTER);
+                    setForeground(isSelected ? table.getSelectionForeground() : table.getForeground());
+                } else {
+                    setHorizontalAlignment(SwingConstants.LEFT);
+                    setForeground(isSelected ? table.getSelectionForeground() : table.getForeground());
+                }
+                return c;
+            }
+        });
+
+        // Hover hand cursor specifically over the Status column
+        modFilesTable.addMouseMotionListener(new java.awt.event.MouseMotionAdapter() {
+            @Override
+            public void mouseMoved(java.awt.event.MouseEvent e) {
+                int col = modFilesTable.columnAtPoint(e.getPoint());
+                if (col >= 0 && modFilesTable.convertColumnIndexToModel(col) == 0) {
+                    modFilesTable.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                } else {
+                    modFilesTable.setCursor(Cursor.getDefaultCursor());
+                }
+            }
+        });
+
+        // Click directly on Status column (col 0) to auto-toggle
+        modFilesTable.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                if (e.getButton() != java.awt.event.MouseEvent.BUTTON1) {
+                    return;
+                }
+                int viewRow = modFilesTable.rowAtPoint(e.getPoint());
+                int viewCol = modFilesTable.columnAtPoint(e.getPoint());
+                if (viewRow >= 0 && viewCol >= 0) {
+                    int modelCol = modFilesTable.convertColumnIndexToModel(viewCol);
+                    if (modelCol == 0) {
+                        // Clicked directly in Status column: select row and auto-toggle
+                        modFilesTable.setRowSelectionInterval(viewRow, viewRow);
+                        toggleModAtViewRow(viewRow);
+                    }
+                }
+            }
+        });
+
+        panel.add(new JScrollPane(modFilesTable), BorderLayout.CENTER);
+
+        // Bottom Action Bar
+        JPanel bottomPanel = new JPanel(new BorderLayout(8, 0));
+        bottomPanel.setBorder(new EmptyBorder(6, 0, 0, 0));
+
+        JPanel actionButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        toggleModBtn = new JButton("Toggle Selected (Enable/Disable)");
+        toggleModBtn.setFont(new Font("Segoe UI", Font.BOLD, 12));
+        toggleModBtn.addActionListener(e -> toggleSelectedMod());
+
+        enableAllModsBtn = new JButton("Enable All");
+        enableAllModsBtn.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        enableAllModsBtn.addActionListener(e -> setAllModsEnabled(true));
+
+        disableAllModsBtn = new JButton("Disable All (Keep Modlens)");
+        disableAllModsBtn.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        disableAllModsBtn.addActionListener(e -> setAllModsEnabled(false));
+
+        actionButtons.add(toggleModBtn);
+        actionButtons.add(enableAllModsBtn);
+        actionButtons.add(disableAllModsBtn);
+
+        modActionStatusLabel = new JLabel("Ready");
+        modActionStatusLabel.setFont(new Font("Segoe UI", Font.ITALIC, 11));
+        modActionStatusLabel.setForeground(Color.GRAY);
+
+        bottomPanel.add(actionButtons, BorderLayout.WEST);
+        bottomPanel.add(modActionStatusLabel, BorderLayout.CENTER);
+
+        panel.add(bottomPanel, BorderLayout.SOUTH);
+        return panel;
+    }
+
+    private JPanel createRuntimeRegistryPanel() {
         JPanel modsPanel = new JPanel(new BorderLayout(5, 5));
         modsPanel.setBorder(new EmptyBorder(8, 8, 8, 8));
 
         JPanel searchPanel = new JPanel(new BorderLayout(5, 0));
-        modCountLabel = new JLabel("No mods loaded yet");
+        modCountLabel = new JLabel("No mods loaded yet (Connect to Minecraft to inspect runtime registry)");
         JTextField searchField = new JTextField();
         searchField.putClientProperty("JTextField.placeholderText", "Search detected mods...");
         searchPanel.add(modCountLabel, BorderLayout.WEST);
@@ -378,12 +679,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             }
         });
         modsPanel.add(new JScrollPane(modsTable), BorderLayout.CENTER);
-        mainTabs.addTab("Detected Mods", modsPanel);
-
-        // Tab 5: Session Metadata & History (SQLite Persistence)
-        mainTabs.addTab("Session & History", createSessionTab());
-
-        return mainTabs;
+        return modsPanel;
     }
 
     private JPanel createSessionTab() {
@@ -404,7 +700,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         historyPanel.setBorder(BorderFactory.createTitledBorder("Historical Sessions (SQLite Storage: ~/.modlens/modlens.db)"));
 
         JPanel historyBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
-        JButton refreshHistoryBtn = new JButton("Refresh History");
+        JButton refreshHistoryBtn = new JButton("Refresh");
         refreshHistoryBtn.setFont(new Font("Segoe UI", Font.PLAIN, 12));
         refreshHistoryBtn.addActionListener(e -> loadHistoricalSessions());
 
@@ -445,14 +741,14 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         // Top Control Bar
         JPanel topBar = new JPanel(new BorderLayout(10, 5));
         topBar.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(new Color(60, 63, 65), 1, true),
+                new LineBorder(new Color(209, 216, 208), 1, true),
                 new EmptyBorder(6, 10, 6, 10)
         ));
 
         JPanel leftActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         runDiagnosticsBtn = new JButton("Run Diagnostic Analysis");
         runDiagnosticsBtn.setFont(new Font("Segoe UI", Font.BOLD, 12));
-        runDiagnosticsBtn.setForeground(new Color(88, 166, 255));
+        runDiagnosticsBtn.setForeground(new Color(49, 94, 67));
         runDiagnosticsBtn.setEnabled(false);
         runDiagnosticsBtn.addActionListener(e -> runDiagnostics());
         leftActions.add(runDiagnosticsBtn);
@@ -497,7 +793,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
 
         // Card 0: Empty
         JPanel emptyPanel = new JPanel(new GridBagLayout());
-        JLabel emptyLabel = new JLabel("<html><center><h3 style='color:#58a6ff;'>Modlens Diagnostic Inspector</h3><p style='color:gray;'>Select a finding on the left to inspect root causes, measured evidence, and actionable recommendations.<br>Or click <b>Run Diagnostic Analysis</b> to re-evaluate the session.</p></center></html>");
+        JLabel emptyLabel = new JLabel("Select a finding to see its evidence.", SwingConstants.CENTER);
         emptyPanel.add(emptyLabel);
         detailCardsContainer.add(emptyPanel, "EMPTY");
 
@@ -579,7 +875,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         recActionArea.setLineWrap(true);
         recActionArea.setWrapStyleWord(true);
         recActionArea.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        recActionArea.setForeground(new Color(230, 235, 240));
+        recActionArea.setForeground(Color.BLACK);
         recActionArea.setOpaque(false);
         recActionArea.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(recActionArea);
@@ -593,7 +889,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         recVerifyArea.setLineWrap(true);
         recVerifyArea.setWrapStyleWord(true);
         recVerifyArea.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        recVerifyArea.setForeground(new Color(170, 215, 255));
+        recVerifyArea.setForeground(new Color(49, 94, 67));
         recVerifyArea.setOpaque(false);
         recVerifyArea.setAlignmentX(Component.LEFT_ALIGNMENT);
         panel.add(recVerifyArea);
@@ -620,7 +916,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     private JLabel createSectionHeader(String title) {
         JLabel label = new JLabel(title);
         label.setFont(new Font("Segoe UI", Font.BOLD, 11));
-        label.setForeground(new Color(88, 166, 255));
+        label.setForeground(new Color(49, 94, 67));
         label.setAlignmentX(Component.LEFT_ALIGNMENT);
         return label;
     }
@@ -734,17 +1030,17 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             allFindings.addAll(findings);
             applyFindingsFilter(findingsFilterCombo != null ? findingsFilterCombo.getSelectedIndex() : 0);
 
-            mainTabs.setTitleAt(0, "Diagnostic Findings" + (findings.isEmpty() ? "" : " (" + findings.size() + ")"));
+            destinations.get("Findings").setText("Findings" + (findings.isEmpty() ? "" : " (" + findings.size() + ")"));
 
             if (findings.isEmpty()) {
                 findingsStatusLabel.setText("All systems nominal \u2014 No performance bottlenecks detected.");
-                findingsStatusLabel.setForeground(new Color(60, 200, 90));
+                findingsStatusLabel.setForeground(new Color(42, 101, 61));
             } else {
                 long criticalCount = findings.stream().filter(f -> f.severity() == Severity.CRITICAL).count();
                 long highCount = findings.stream().filter(f -> f.severity() == Severity.HIGH).count();
                 findingsStatusLabel.setText(String.format("Found %d issue(s) (%d Critical, %d High)",
                         findings.size(), criticalCount, highCount));
-                findingsStatusLabel.setForeground(criticalCount > 0 ? new Color(240, 80, 80) : new Color(230, 160, 50));
+                findingsStatusLabel.setForeground(criticalCount > 0 ? new Color(164, 55, 51) : new Color(230, 160, 50));
             }
         });
     }
@@ -760,7 +1056,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             setBorder(BorderFactory.createCompoundBorder(
                     new EmptyBorder(4, 6, 4, 6),
                     BorderFactory.createCompoundBorder(
-                            new LineBorder(new Color(60, 63, 65), 1, true),
+                            new LineBorder(new Color(209, 216, 208), 1, true),
                             new EmptyBorder(8, 10, 8, 10)
                     )
             ));
@@ -819,9 +1115,9 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             }
 
             if (isSelected) {
-                setBackground(new Color(45, 55, 75));
+                setBackground(Color.decode("#E3ECDF"));
             } else {
-                setBackground(new Color(35, 38, 40));
+                setBackground(Color.WHITE);
             }
 
             return this;
@@ -838,7 +1134,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         // Top Filter & Control Toolbar
         JPanel topBar = new JPanel(new BorderLayout(10, 5));
         topBar.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(new Color(60, 63, 65), 1, true),
+                new LineBorder(new Color(209, 216, 208), 1, true),
                 new EmptyBorder(6, 10, 6, 10)
         ));
 
@@ -848,7 +1144,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         JPanel filterBox = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         JLabel filterLabel = new JLabel("Filter Units:");
         filterLabel.setFont(new Font("Segoe UI", Font.BOLD, 11));
-        filterLabel.setForeground(new Color(88, 166, 255));
+        filterLabel.setForeground(new Color(49, 94, 67));
         filterBox.add(filterLabel);
 
         filterFpsCheck = new JCheckBox("FPS (fps)", true);
@@ -1011,8 +1307,329 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         });
     }
 
+    private void restoreActiveTab() {
+        String saved = databaseManager.getAppSetting("last_active_tab", "Server pack");
+        String page = switch (saved) {
+            case "Mods Manager" -> "Mod library";
+            case "CPU Profiler & Hotspots" -> "CPU profiler";
+            case "Live Telemetry Stream" -> "Live session";
+            case "Repeatable Benchmarks" -> "Benchmarks";
+            case "Startup & Loading" -> "Startup";
+            case "Session & History" -> "Run history";
+            case "Host Processes" -> "Host processes";
+            default -> saved.startsWith("Diagnostic Findings") ? "Findings" : saved;
+        };
+        showPage(destinations.containsKey(page) ? page : "Server pack");
+    }
+
+    private void initModsManager() {
+        if (instanceCombo == null) return;
+        String saved = databaseManager.getAppSetting("selected_instance_mods_path", null);
+        String savedName = databaseManager.getAppSetting("selected_instance_name", null);
+        instanceCombo.removeAllItems();
+
+        List<DiscoveredInstance> instances = InstanceDiscovery.findKnownInstances();
+        for (DiscoveredInstance inst : instances) {
+            instanceCombo.addItem(inst);
+        }
+
+        boolean matched = false;
+        if (saved != null) {
+            Path p = Paths.get(saved);
+            if (Files.isDirectory(p)) {
+                for (int i = 0; i < instanceCombo.getItemCount(); i++) {
+                    if (instanceCombo.getItemAt(i).modsDirectory().toAbsolutePath().normalize().equals(p.toAbsolutePath().normalize())) {
+                        instanceCombo.setSelectedIndex(i);
+                        activeModsDirectory = p;
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched) {
+                    DiscoveredInstance custom = new DiscoveredInstance(
+                            savedName != null ? savedName : ("Saved (" + p.getFileName() + ")"),
+                            p,
+                            "Cached Instance"
+                    );
+                    instanceCombo.addItem(custom);
+                    instanceCombo.setSelectedItem(custom);
+                    activeModsDirectory = p;
+                    matched = true;
+                }
+            }
+        }
+
+        if (!matched && instanceCombo.getItemCount() > 0) {
+            // Find the discovered instance that actually contains mod JAR files
+            int bestIndex = 0;
+            int maxModsFound = -1;
+            for (int i = 0; i < instanceCombo.getItemCount(); i++) {
+                Path d = instanceCombo.getItemAt(i).modsDirectory();
+                int modCount = countModJars(d);
+                if (modCount > maxModsFound) {
+                    maxModsFound = modCount;
+                    bestIndex = i;
+                }
+            }
+
+            instanceCombo.setSelectedIndex(bestIndex);
+            DiscoveredInstance chosen = instanceCombo.getItemAt(bestIndex);
+            activeModsDirectory = chosen.modsDirectory();
+            databaseManager.saveAppSetting("selected_instance_mods_path", activeModsDirectory.toAbsolutePath().normalize().toString());
+            databaseManager.saveAppSetting("selected_instance_name", chosen.name());
+        }
+
+        updateSafetyLockState();
+        refreshModFiles();
+    }
+
+    private int countModJars(Path dir) {
+        if (dir == null || !Files.isDirectory(dir)) return 0;
+        try (var s = Files.list(dir)) {
+            return (int) s.filter(p -> {
+                String n = p.getFileName().toString();
+                return n.endsWith(".jar") || n.endsWith(".jar.disabled");
+            }).count();
+        } catch (Exception ignored) {
+            return 0;
+        }
+    }
+
+    private void updateSafetyLockState() {
+        boolean isRunning = ModFileManager.isMinecraftRunning(currentSession, client);
+        if (safetyLockBadge != null) {
+            if (isRunning) {
+                String pidText = (currentSession != null && currentSession.pid() > 0) ? " (PID " + currentSession.pid() + ")" : "";
+                safetyLockBadge.setText("  🔒 LOCKED: Minecraft is running" + pidText + " — Mod modifications disabled for safety.");
+                safetyLockBadge.setBackground(new Color(110, 30, 30));
+                safetyLockBadge.setForeground(new Color(255, 200, 200));
+            } else {
+                safetyLockBadge.setText("  🔓 UNLOCKED: Minecraft is not running — Safe to enable or disable mods.");
+                safetyLockBadge.setBackground(new Color(25, 75, 35));
+                safetyLockBadge.setForeground(new Color(200, 255, 200));
+            }
+        }
+
+        boolean canModify = !isRunning;
+        if (toggleModBtn != null) {
+            toggleModBtn.setEnabled(canModify);
+            toggleModBtn.setToolTipText(canModify ? "Toggle the selected mod between enabled and disabled" : "Mod modifications locked while Minecraft is running");
+        }
+        if (enableAllModsBtn != null) {
+            enableAllModsBtn.setEnabled(canModify);
+            enableAllModsBtn.setToolTipText(canModify ? "Enable all disabled mods in this folder" : "Mod modifications locked while Minecraft is running");
+        }
+        if (disableAllModsBtn != null) {
+            disableAllModsBtn.setEnabled(canModify);
+            disableAllModsBtn.setToolTipText(canModify ? "Disable all mods (except Modlens) in this folder" : "Mod modifications locked while Minecraft is running");
+        }
+    }
+
+    private void refreshModFiles() {
+        updateSafetyLockState();
+        if (modFilesTableModel == null) return;
+
+        if (activeModsDirectory == null || !Files.isDirectory(activeModsDirectory)) {
+            loadedModFiles = Collections.emptyList();
+            modFilesTableModel.setRowCount(0);
+            updateModsSummaryLabel();
+            return;
+        }
+
+        loadedModFiles = ModFileManager.scanMods(activeModsDirectory, databaseManager);
+        modFilesTableModel.setRowCount(0);
+
+        for (ModFileEntry mod : loadedModFiles) {
+            String statusText = mod.isEnabled() ? "🟢 Enabled" : "⚪ Disabled";
+            modFilesTableModel.addRow(new Object[]{
+                    statusText,
+                    mod.fileName(),
+                    mod.formattedSize(),
+                    mod.formattedLastDisabled(),
+                    mod.formattedLastModified()
+            });
+        }
+
+        applyModsFilter();
+    }
+
+    private void applyModsFilter() {
+        if (modFilesSorter == null) return;
+        String search = (modSearchField != null) ? modSearchField.getText().trim().toLowerCase() : "";
+        String filter = (modFilterCombo != null && modFilterCombo.getSelectedItem() != null)
+                ? (String) modFilterCombo.getSelectedItem()
+                : "All Mods";
+
+        modFilesSorter.setRowFilter(new RowFilter<DefaultTableModel, Integer>() {
+            @Override
+            public boolean include(Entry<? extends DefaultTableModel, ? extends Integer> entry) {
+                String status = entry.getStringValue(0);
+                String name = entry.getStringValue(1).toLowerCase();
+
+                if ("Enabled Only".equals(filter) && !status.contains("Enabled")) return false;
+                if ("Disabled Only".equals(filter) && !status.contains("Disabled")) return false;
+
+                if (!search.isEmpty() && !name.contains(search)) return false;
+
+                return true;
+            }
+        });
+
+        updateModsSummaryLabel();
+    }
+
+    private void updateModsSummaryLabel() {
+        if (modsSummaryLabel == null) return;
+        long enabledCount = loadedModFiles.stream().filter(ModFileEntry::isEnabled).count();
+        long disabledCount = loadedModFiles.size() - enabledCount;
+        int visibleCount = (modFilesTable != null) ? modFilesTable.getRowCount() : loadedModFiles.size();
+
+        String text;
+        if (visibleCount == loadedModFiles.size()) {
+            text = String.format("Showing %d mods (%d enabled, %d disabled)", loadedModFiles.size(), enabledCount, disabledCount);
+        } else {
+            text = String.format("Showing %d of %d mods (%d enabled, %d disabled)", visibleCount, loadedModFiles.size(), enabledCount, disabledCount);
+        }
+        modsSummaryLabel.setText(text);
+    }
+
+    private void chooseCustomModsFolder() {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("Select Minecraft Instance or Mods Directory");
+        chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+        if (activeModsDirectory != null && Files.exists(activeModsDirectory)) {
+            chooser.setCurrentDirectory(activeModsDirectory.toFile());
+        }
+        int result = chooser.showOpenDialog(this);
+        if (result == JFileChooser.APPROVE_OPTION) {
+            Path selected = chooser.getSelectedFile().toPath();
+            Path candidateMods = selected;
+            if (Files.isDirectory(selected.resolve("minecraft/mods"))) {
+                candidateMods = selected.resolve("minecraft/mods");
+            } else if (Files.isDirectory(selected.resolve("mods"))) {
+                candidateMods = selected.resolve("mods");
+            }
+            activeModsDirectory = candidateMods;
+            databaseManager.saveAppSetting("selected_instance_mods_path", activeModsDirectory.toAbsolutePath().toString());
+
+            DiscoveredInstance custom = new DiscoveredInstance(candidateMods.getFileName().toString(), candidateMods, "Custom");
+            instanceCombo.addItem(custom);
+            instanceCombo.setSelectedItem(custom);
+            refreshModFiles();
+        }
+    }
+
+    private void openActiveFolderInExplorer() {
+        if (activeModsDirectory == null || !Files.exists(activeModsDirectory)) {
+            JOptionPane.showMessageDialog(this, "Active mods directory does not exist.", "Folder Not Found", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        try {
+            Desktop.getDesktop().open(activeModsDirectory.toFile());
+        } catch (Exception e) {
+            JOptionPane.showMessageDialog(this, "Failed to open folder: " + e.getMessage(), "Error", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void toggleSelectedMod() {
+        int viewRow = modFilesTable.getSelectedRow();
+        if (viewRow < 0) {
+            JOptionPane.showMessageDialog(this, "Please select a mod in the table to toggle.", "No Mod Selected", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        toggleModAtViewRow(viewRow);
+    }
+
+    private void toggleModAtViewRow(int viewRow) {
+        updateSafetyLockState();
+        if (ModFileManager.isMinecraftRunning(currentSession, client)) {
+            JOptionPane.showMessageDialog(this,
+                    "Cannot toggle mods while Minecraft is running!\nPlease close Minecraft before modifying mods to prevent file corruption.",
+                    "Safety Lock Active",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        if (viewRow < 0 || viewRow >= modFilesTable.getRowCount()) {
+            return;
+        }
+
+        int modelRow = modFilesTable.convertRowIndexToModel(viewRow);
+        String fileName = (String) modFilesTableModel.getValueAt(modelRow, 1);
+
+        ModFileEntry targetMod = loadedModFiles.stream()
+                .filter(m -> m.fileName().equals(fileName))
+                .findFirst()
+                .orElse(null);
+
+        if (targetMod == null) {
+            return;
+        }
+
+        ModToggleResult result = ModFileManager.toggleMod(targetMod, databaseManager, false);
+        if (!result.success()) {
+            JOptionPane.showMessageDialog(this, result.message(), "Toggle Failed", JOptionPane.ERROR_MESSAGE);
+        } else {
+            modActionStatusLabel.setText(result.message());
+            refreshModFiles();
+            for (int i = 0; i < modFilesTable.getRowCount(); i++) {
+                if (result.updatedEntry().fileName().equals(modFilesTable.getValueAt(i, 1))) {
+                    modFilesTable.setRowSelectionInterval(i, i);
+                    break;
+                }
+            }
+        }
+    }
+
+    private void setAllModsEnabled(boolean enable) {
+        updateSafetyLockState();
+        if (ModFileManager.isMinecraftRunning(currentSession, client)) {
+            JOptionPane.showMessageDialog(this,
+                    "Cannot modify mods while Minecraft is running!\nPlease close Minecraft before modifying mods to prevent file corruption.",
+                    "Safety Lock Active",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        String action = enable ? "Enable All" : "Disable All (except Modlens)";
+        int confirm = JOptionPane.showConfirmDialog(this,
+                "Are you sure you want to " + action + " in:\n" + activeModsDirectory + "?",
+                "Confirm Batch Action",
+                JOptionPane.YES_NO_OPTION);
+
+        if (confirm != JOptionPane.YES_OPTION) {
+            return;
+        }
+
+        BatchToggleResult result = ModFileManager.setAllEnabled(loadedModFiles, enable, databaseManager, false);
+        modActionStatusLabel.setText(result.summaryMessage());
+        refreshModFiles();
+        JOptionPane.showMessageDialog(this, result.summaryMessage(), "Batch Mod Action", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void selectOrAddInstanceFolder(Path modsDir, String label) {
+        if (instanceCombo == null || modsDir == null) return;
+        Path normalized = modsDir.toAbsolutePath().normalize();
+        databaseManager.saveAppSetting("selected_instance_mods_path", normalized.toString());
+        databaseManager.saveAppSetting("selected_instance_name", label);
+
+        for (int i = 0; i < instanceCombo.getItemCount(); i++) {
+            DiscoveredInstance item = instanceCombo.getItemAt(i);
+            if (item.modsDirectory().toAbsolutePath().normalize().equals(normalized)) {
+                instanceCombo.setSelectedIndex(i);
+                activeModsDirectory = normalized;
+                return;
+            }
+        }
+        DiscoveredInstance newInst = new DiscoveredInstance(label, normalized, "Running Session");
+        instanceCombo.addItem(newInst);
+        instanceCombo.setSelectedItem(newInst);
+        activeModsDirectory = normalized;
+    }
+
     private void startAutoListener() {
         autoListenerTimer = new Timer(750, e -> {
+            updateSafetyLockState();
             if (client != null && client.isOpen()) {
                 return;
             }
@@ -1027,11 +1644,14 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
                     this.currentSession = session;
                     connectButton.setEnabled(true);
                     connectButton.setText("Connect (PID " + currentSession.pid() + ")");
+                    if (session.getModsDirectory() != null && Files.isDirectory(session.getModsDirectory())) {
+                        selectOrAddInstanceFolder(session.getModsDirectory(), "Active Instance (" + session.loader() + ")");
+                    }
                     connectToSession(session);
                 }
             } else {
                 if (statusBadge != null && (client == null || !client.isOpen())) {
-                    statusBadge.setText("  LISTENING FOR MINECRAFT...  ");
+                    statusBadge.setText("Waiting for game");
                     statusBadge.setBackground(new Color(45, 65, 95));
                 }
             }
@@ -1048,17 +1668,17 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
 
         startupTotalDurationLabel = new JLabel("Waiting for boot...");
         startupTotalDurationLabel.setFont(new Font("Segoe UI", Font.BOLD, 18));
-        startupTotalDurationLabel.setForeground(new Color(88, 166, 255));
+        startupTotalDurationLabel.setForeground(new Color(49, 94, 67));
         topCards.add(createCard("TOTAL STARTUP DURATION", startupTotalDurationLabel, "Time from process spawn to TitleScreen"));
 
         startupSlowestModLabel = new JLabel("Analyzing...");
         startupSlowestModLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        startupSlowestModLabel.setForeground(new Color(230, 180, 50));
+        startupSlowestModLabel.setForeground(new Color(135, 88, 12));
         topCards.add(createCard("SLOWEST STARTUP MOD", startupSlowestModLabel, "Highest boot CPU consumption"));
 
         startupPhaseStatusLabel = new JLabel("Listening...");
         startupPhaseStatusLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        startupPhaseStatusLabel.setForeground(Color.LIGHT_GRAY);
+        startupPhaseStatusLabel.setForeground(Color.DARK_GRAY);
         topCards.add(createCard("LATEST STARTUP STATE", startupPhaseStatusLabel, "Current loading phase"));
 
         panel.add(topCards, BorderLayout.NORTH);
@@ -1072,7 +1692,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         JPanel phasesPanel = new JPanel(new BorderLayout(0, 5));
         JLabel phasesHeader = new JLabel("Startup Lifecycle Phase Breakdown");
         phasesHeader.setFont(new Font("Segoe UI", Font.BOLD, 12));
-        phasesHeader.setForeground(new Color(88, 166, 255));
+        phasesHeader.setForeground(new Color(49, 94, 67));
         phasesPanel.add(phasesHeader, BorderLayout.NORTH);
 
         startupPhasesTableModel = new DefaultTableModel(new String[]{"Phase", "Duration", "Share of Boot", "Description"}, 0) {
@@ -1090,7 +1710,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         JPanel modsHeaderBar = new JPanel(new BorderLayout(10, 0));
         JLabel modsHeader = new JLabel("Mod Startup CPU Consumption (Slowest Mods Ranked)");
         modsHeader.setFont(new Font("Segoe UI", Font.BOLD, 12));
-        modsHeader.setForeground(new Color(88, 166, 255));
+        modsHeader.setForeground(new Color(49, 94, 67));
 
         JTextField modSearchField = new JTextField(15);
         modSearchField.putClientProperty("JTextField.placeholderText", "Search mods...");
@@ -1132,11 +1752,11 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         double totalSec = report.totalBootDurationMs() / 1000.0;
         startupTotalDurationLabel.setText(String.format("%.1f seconds", totalSec));
         if (totalSec < 25.0) {
-            startupTotalDurationLabel.setForeground(new Color(60, 200, 90));
+            startupTotalDurationLabel.setForeground(new Color(42, 101, 61));
         } else if (totalSec < 45.0) {
-            startupTotalDurationLabel.setForeground(new Color(230, 180, 50));
+            startupTotalDurationLabel.setForeground(new Color(135, 88, 12));
         } else {
-            startupTotalDurationLabel.setForeground(new Color(240, 80, 80));
+            startupTotalDurationLabel.setForeground(new Color(164, 55, 51));
         }
 
         Optional<com.modlens.core.startup.ModStartupContribution> slowest = report.getSlowestMod();
@@ -1146,7 +1766,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             startupSlowestModLabel.setText("No dominating mod detected");
         }
         startupPhaseStatusLabel.setText("Main Menu Ready");
-        startupPhaseStatusLabel.setForeground(new Color(60, 200, 90));
+        startupPhaseStatusLabel.setForeground(new Color(42, 101, 61));
 
         // Populate Phases Table
         startupPhasesTableModel.setRowCount(0);
@@ -1176,6 +1796,21 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         }
     }
 
+    private JScrollPane timingTable(List<Double> samples) {
+        var table = new JTable(new javax.swing.table.AbstractTableModel() {
+            public int getRowCount() { return samples.size(); }
+            public int getColumnCount() { return 2; }
+            public String getColumnName(int col) { return col == 0 ? "Sample" : "Milliseconds"; }
+            public Class<?> getColumnClass(int col) { return col == 0 ? Integer.class : Double.class; }
+            public Object getValueAt(int row, int col) {
+                if (col == 0) return row + 1;
+                return samples.get(row);
+            }
+        });
+        table.setAutoCreateRowSorter(true);
+        return new JScrollPane(table);
+    }
+
     private JPanel createBenchmarkTab() {
         JPanel panel = new JPanel(new BorderLayout(0, 10));
         panel.setBorder(new EmptyBorder(10, 10, 10, 10));
@@ -1186,7 +1821,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
                 BorderFactory.createLineBorder(new Color(60, 65, 75)),
                 new EmptyBorder(10, 12, 10, 12)
         ));
-        controlsCard.setBackground(new Color(30, 33, 40));
+        controlsCard.setBackground(Color.WHITE);
 
         // Controls Grid: Scenario + Durations + Start/Cancel Buttons
         JPanel inputGrid = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 5));
@@ -1269,7 +1904,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         progressPanel.setOpaque(false);
         benchmarkStatusLabel = new JLabel("Status: Idle — Select a scenario and click Start Benchmark");
         benchmarkStatusLabel.setFont(new Font("Segoe UI", Font.BOLD, 12));
-        benchmarkStatusLabel.setForeground(Color.LIGHT_GRAY);
+        benchmarkStatusLabel.setForeground(Color.DARK_GRAY);
 
         benchmarkProgressBar = new JProgressBar(0, 100);
         benchmarkProgressBar.setStringPainted(true);
@@ -1290,16 +1925,36 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         JPanel historyPanel = new JPanel(new BorderLayout(0, 5));
         JLabel historyTitle = new JLabel("Benchmark History (Recorded Runs)");
         historyTitle.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        historyTitle.setForeground(new Color(88, 166, 255));
+        historyTitle.setForeground(new Color(49, 94, 67));
         historyPanel.add(historyTitle, BorderLayout.NORTH);
 
         benchmarkHistoryTableModel = new DefaultTableModel(new String[]{
-                "ID", "Name", "Scenario", "Avg FPS", "1% Low", "Avg MSPT", "p95 MSPT"
+                "ID", "Name", "Scenario", "Avg FPS", "1% Low", "Avg MSPT", "p95 MSPT", "p99 frame ms", ">50 ms", "TPS", "New chunks", "Existing chunks", "Chunk p95 ms"
         }, 0) {
             @Override
             public boolean isCellEditable(int row, int col) { return false; }
         };
         JTable historyTable = new JTable(benchmarkHistoryTableModel);
+        historyTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        historyTable.setToolTipText("Double-click to inspect individual frame and tick timings");
+        historyTable.addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override public void mouseClicked(java.awt.event.MouseEvent event) {
+                int row = historyTable.rowAtPoint(event.getPoint());
+                if (event.getClickCount() != 2 || row < 0) return;
+                var result = recordedBenchmarks.get(historyTable.convertRowIndexToModel(row));
+                var evidence = result.evidence();
+                if (evidence == null) {
+                    JOptionPane.showMessageDialog(historyTable, "Individual measurements unavailable in this legacy run.");
+                    return;
+                }
+                var tabs = new JTabbedPane();
+                tabs.addTab("Frames", timingTable(evidence.frameTimesMs()));
+                tabs.addTab("Ticks", timingTable(evidence.tickTimesMs()));
+                tabs.addTab("Chunk ready", timingTable(evidence.chunkReadyMs()));
+                tabs.addTab("Server round trip", timingTable(evidence.serverRoundTripMs()));
+                JOptionPane.showMessageDialog(historyTable, tabs, result.testName(), JOptionPane.PLAIN_MESSAGE);
+            }
+        });
         historyTable.setRowHeight(24);
         historyTable.setFillsViewportHeight(true);
         historyPanel.add(new JScrollPane(historyTable), BorderLayout.CENTER);
@@ -1310,16 +1965,16 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         JPanel compPanel = new JPanel(new BorderLayout(0, 8));
         compPanel.setBorder(new EmptyBorder(0, 8, 0, 0));
 
-        JLabel compTitle = new JLabel("A/B Comparative Studio (Before vs After)");
+        JLabel compTitle = new JLabel("Compare runs");
         compTitle.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        compTitle.setForeground(new Color(88, 166, 255));
+        compTitle.setForeground(new Color(49, 94, 67));
 
         JPanel compSelectors = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        compSelectors.add(new JLabel("Baseline (Run A):"));
+        compSelectors.add(new JLabel("Baseline"));
         compareBaselineCombo = new JComboBox<>();
         compSelectors.add(compareBaselineCombo);
 
-        compSelectors.add(new JLabel("Target (Run B):"));
+        compSelectors.add(new JLabel("Candidate"));
         compareTargetCombo = new JComboBox<>();
         compSelectors.add(compareTargetCombo);
 
@@ -1340,31 +1995,16 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         verdictLabel = new JLabel("Select two benchmark runs above and click 'Compare Runs'", SwingConstants.CENTER);
         verdictLabel.setFont(new Font("Segoe UI", Font.BOLD, 14));
         verdictLabel.setOpaque(true);
-        verdictLabel.setBackground(new Color(40, 45, 55));
+        verdictLabel.setBackground(Color.decode("#E3ECDF"));
         verdictLabel.setBorder(new EmptyBorder(8, 8, 8, 8));
         compContent.add(verdictLabel, BorderLayout.NORTH);
 
-        JPanel compCardsGrid = new JPanel(new GridLayout(2, 2, 8, 8));
-        compFpsLabel = new JLabel("---", SwingConstants.CENTER);
-        compFpsLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
-        compCardsGrid.add(createCard("AVERAGE FPS DELTA", compFpsLabel, "Comparison vs Baseline"));
-
-        compP1LowLabel = new JLabel("---", SwingConstants.CENTER);
-        compP1LowLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
-        compCardsGrid.add(createCard("1% LOW FPS DELTA", compP1LowLabel, "Visual Stutter Reduction"));
-
-        compMsptLabel = new JLabel("---", SwingConstants.CENTER);
-        compMsptLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
-        compCardsGrid.add(createCard("AVERAGE MSPT DELTA", compMsptLabel, "Server Tick Duration"));
-
-        compP95MsptLabel = new JLabel("---", SwingConstants.CENTER);
-        compP95MsptLabel.setFont(new Font("Segoe UI", Font.BOLD, 16));
-        compCardsGrid.add(createCard("95th % MSPT DELTA", compP95MsptLabel, "Tick Spike Reduction"));
-
-        compContent.add(compCardsGrid, BorderLayout.CENTER);
+        JTable comparisonTable = new JTable(comparisonRows);
+        comparisonTable.setRowHeight(32);
+        compContent.add(new JScrollPane(comparisonTable), BorderLayout.CENTER);
 
         JPanel caveatsPanel = new JPanel(new BorderLayout(0, 4));
-        JLabel caveatsHeader = new JLabel("Statistical Caveats & Limitations:");
+        JLabel caveatsHeader = new JLabel("Comparison notes");
         caveatsHeader.setFont(new Font("Segoe UI", Font.BOLD, 11));
         caveatsPanel.add(caveatsHeader, BorderLayout.NORTH);
 
@@ -1372,8 +2012,8 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         compCaveatsArea.setEditable(false);
         compCaveatsArea.setLineWrap(true);
         compCaveatsArea.setWrapStyleWord(true);
-        compCaveatsArea.setBackground(new Color(25, 27, 33));
-        compCaveatsArea.setForeground(Color.LIGHT_GRAY);
+        compCaveatsArea.setBackground(Color.WHITE);
+        compCaveatsArea.setForeground(Color.DARK_GRAY);
         compCaveatsArea.setBorder(new EmptyBorder(6, 6, 6, 6));
         caveatsPanel.add(new JScrollPane(compCaveatsArea), BorderLayout.CENTER);
 
@@ -1543,7 +2183,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     }
 
     private void addBenchmarkResult(com.modlens.core.benchmark.BenchmarkResult result, boolean saveToDb) {
-        if (result == null) return;
+        if (result == null || recordedBenchmarks.stream().anyMatch(run -> run.benchmarkId().equals(result.benchmarkId()))) return;
         recordedBenchmarks.add(result);
 
         if (saveToDb) {
@@ -1553,12 +2193,18 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
 
         benchmarkHistoryTableModel.addRow(new Object[]{
                 result.benchmarkId(),
-                result.testName(),
+                result.testName() + (result.evidence() == null ? " (legacy)" : ""),
                 result.scenario().name(),
-                String.format("%.1f", result.avgFps()),
-                String.format("%.1f", result.p1LowFps()),
-                String.format("%.1f ms", result.avgMspt()),
-                String.format("%.1f ms", result.p95Mspt())
+                result.avgFps() > 0 ? String.format("%.1f", result.avgFps()) : "N/A",
+                result.p1LowFps() > 0 ? String.format("%.1f", result.p1LowFps()) : "N/A",
+                result.avgMspt() > 0 ? String.format("%.1f ms", result.avgMspt()) : "N/A",
+                result.serverTickCount() == 0 && result.evidence() != null ? "N/A" : String.format("%.1f ms", result.p95Mspt()),
+                result.evidence() == null || result.renderFrameCount() < 100 ? "N/A" : String.format("%.2f", result.evidence().p99FrameMs()),
+                result.evidence() == null || result.renderFrameCount() == 0 ? "N/A" : result.evidence().framesOver50Ms(),
+                result.evidence() == null || result.serverTickCount() == 0 ? "N/A" : String.format("%.2f", result.evidence().achievedTps()),
+                result.evidence() == null || result.serverTickCount() == 0 ? "N/A" : result.generatedChunks(),
+                result.evidence() == null || result.serverTickCount() == 0 ? "N/A" : result.loadedChunks(),
+                result.evidence() == null || result.evidence().chunkReadyMs().isEmpty() ? "N/A" : String.format("%.1f", result.evidence().chunkP95Ms())
         });
 
         String itemLabel = String.format("#%s: %s (%.0f FPS)", result.benchmarkId(), result.testName(), result.avgFps());
@@ -1567,7 +2213,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
 
         // Switch to the Benchmarks tab for live completed benchmarks
         if (saveToDb) {
-            mainTabs.setSelectedIndex(3);
+            showPage("Benchmarks");
         }
 
         // Auto-select baseline and target if at least 2 runs exist
@@ -1591,7 +2237,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         com.modlens.core.benchmark.BenchmarkComparison comp = com.modlens.core.benchmark.BenchmarkComparison.compare(runA, runB);
 
         // Update Verdict
-        verdictLabel.setText("VERDICT: " + comp.verdict().getLabel().toUpperCase());
+        verdictLabel.setText(comp.verdict().getLabel());
         if (comp.verdict().isPositive()) {
             verdictLabel.setBackground(new Color(25, 90, 40));
             verdictLabel.setForeground(Color.WHITE);
@@ -1603,36 +2249,30 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             verdictLabel.setForeground(Color.WHITE);
         }
 
-        // Update Metric Cards
-        String fpsSign = comp.fpsDelta() >= 0 ? "+" : "";
-        compFpsLabel.setText(String.format("%.1f -> %.1f (%s%.1f%%)", runA.avgFps(), runB.avgFps(), fpsSign, comp.fpsPercentDelta()));
-        compFpsLabel.setForeground(comp.fpsDelta() >= 0 ? new Color(60, 200, 90) : new Color(240, 80, 80));
-
-        String p1LowSign = comp.p1LowDelta() >= 0 ? "+" : "";
-        compP1LowLabel.setText(String.format("%.1f -> %.1f (%s%.1f%%)", runA.p1LowFps(), runB.p1LowFps(), p1LowSign, comp.p1LowPercentDelta()));
-        compP1LowLabel.setForeground(comp.p1LowDelta() >= 0 ? new Color(60, 200, 90) : new Color(240, 80, 80));
-
-        String msptSign = comp.msptDelta() >= 0 ? "+" : "";
-        compMsptLabel.setText(String.format("%.1f -> %.1f ms (%s%.1f%%)", runA.avgMspt(), runB.avgMspt(), msptSign, comp.msptPercentDelta()));
-        // For MSPT, lower is better!
-        compMsptLabel.setForeground(comp.msptDelta() <= 0 ? new Color(60, 200, 90) : new Color(240, 80, 80));
-
-        String p95Sign = comp.p95MsptDelta() >= 0 ? "+" : "";
-        compP95MsptLabel.setText(String.format("%.1f -> %.1f ms (%s%.1f ms)", runA.p95Mspt(), runB.p95Mspt(), p95Sign, comp.p95MsptDelta()));
-        compP95MsptLabel.setForeground(comp.p95MsptDelta() <= 0 ? new Color(60, 200, 90) : new Color(240, 80, 80));
-
+        comparisonRows.setRowCount(0);
+        compareMetric("Average FPS", runA.avgFps(), runB.avgFps(), "fps");
+        compareMetric("1% low", runA.p1LowFps(), runB.p1LowFps(), "fps");
+        compareMetric("Average tick", runA.avgMspt(), runB.avgMspt(), "ms");
+        compareMetric("p95 tick", runA.p95Mspt(), runB.p95Mspt(), "ms");
         // Caveats
         if (comp.caveats().isEmpty()) {
-            compCaveatsArea.setText("Directly comparable: Both runs executed under the same scenario (" + runA.scenario().getDisplayName() + ") and world seed (" + runA.worldSeed() + ").");
-            compCaveatsArea.setForeground(new Color(60, 200, 90));
+            compCaveatsArea.setText("Recorded settings match. Repeat paired trials to estimate normal variation.");
+            compCaveatsArea.setForeground(new Color(42, 101, 61));
         } else {
             StringBuilder sb = new StringBuilder();
             for (String c : comp.caveats()) {
                 sb.append("• ").append(c).append("\n");
             }
             compCaveatsArea.setText(sb.toString().trim());
-            compCaveatsArea.setForeground(new Color(230, 180, 50));
+            compCaveatsArea.setForeground(new Color(135, 88, 12));
         }
+    }
+
+    private void compareMetric(String name, double baseline, double candidate, String unit) {
+        comparisonRows.addRow(new Object[]{name,
+                baseline > 0 ? String.format("%.1f %s", baseline, unit) : "—",
+                candidate > 0 ? String.format("%.1f %s", candidate, unit) : "—",
+                baseline > 0 && candidate > 0 ? String.format("%+.1f%%", 100 * (candidate - baseline) / baseline) : "—"});
     }
 
     private JPanel createProfilerTab() {
@@ -1642,7 +2282,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         // Top Control Bar
         JPanel controlBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 5));
         controlBar.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(new Color(60, 63, 65), 1, true),
+                new LineBorder(new Color(209, 216, 208), 1, true),
                 new EmptyBorder(6, 10, 6, 10)
         ));
 
@@ -1656,7 +2296,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
 
         startProfilingBtn = new JButton("Start Profiling");
         startProfilingBtn.setEnabled(false);
-        startProfilingBtn.setForeground(new Color(60, 200, 90));
+        startProfilingBtn.setForeground(new Color(42, 101, 61));
         startProfilingBtn.addActionListener(e -> startProfiling());
         controlBar.add(startProfilingBtn);
 
@@ -1665,6 +2305,26 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         stopProfilingBtn.setForeground(new Color(240, 90, 90));
         stopProfilingBtn.addActionListener(e -> stopProfiling());
         controlBar.add(stopProfilingBtn);
+        JButton inspect = new JButton("Inspect sampled stacks");
+        inspect.addActionListener(event -> {
+            var report = latestProfilingReport;
+            if (report == null) return;
+            var model = new DefaultTableModel(new String[]{"Epoch second", "Thread", "Executing owner", "Nearest mod on stack", "Samples"}, 0);
+            for (var bucket : report.stacks()) {
+                model.addRow(new Object[]{bucket.epochSecond(), bucket.thread(), bucket.leafOwner(), bucket.nearestMod(), bucket.samples()});
+            }
+            var table = new JTable(model);
+            table.setAutoCreateRowSorter(true);
+            var search = new JTextField();
+            search.putClientProperty("JTextField.placeholderText", "Thread, epoch second or mod ID (press Enter)");
+            search.addActionListener(e -> ((TableRowSorter<?>) table.getRowSorter()).setRowFilter(
+                    RowFilter.regexFilter("(?i)" + java.util.regex.Pattern.quote(search.getText().trim()))));
+            var view = new JPanel(new BorderLayout());
+            view.add(search, BorderLayout.NORTH);
+            view.add(new JScrollPane(table), BorderLayout.CENTER);
+            JOptionPane.showMessageDialog(this, view, "CPU execution samples", JOptionPane.PLAIN_MESSAGE);
+        });
+        controlBar.add(inspect);
 
         profilingStatusBadge = new JLabel("  IDLE  ");
         profilingStatusBadge.setOpaque(true);
@@ -1700,7 +2360,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         tableContainer.add(filterPanel, BorderLayout.NORTH);
 
         hotspotsTableModel = new DefaultTableModel(new String[]{
-                "#", "Method", "Class Name", "Samples", "% Total CPU", "Attributed Mod", "Category"
+                "#", "Method", "Class Name", "Samples", "% CPU samples", "Attributed Mod", "Category"
         }, 0);
         JTable hotspotsTable = new JTable(hotspotsTableModel);
         hotspotsSorter = new TableRowSorter<>(hotspotsTableModel);
@@ -1716,6 +2376,16 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             }
         });
 
+        JButton testOwner = new JButton("Test selected mod");
+        testOwner.addActionListener(event -> {
+            int viewRow = hotspotsTable.getSelectedRow();
+            if (viewRow < 0) return;
+            int row = hotspotsTable.convertRowIndexToModel(viewRow);
+            if (!"Mod".equals(hotspotsTableModel.getValueAt(row, 6))) return;
+            experiments.selectMod(hotspotsTableModel.getValueAt(row, 5).toString());
+            showPage("Experiments");
+        });
+        filterPanel.add(testOwner, BorderLayout.EAST);
         tableContainer.add(new JScrollPane(hotspotsTable), BorderLayout.CENTER);
         center.add(tableContainer, BorderLayout.CENTER);
 
@@ -1745,18 +2415,26 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     }
 
     public void autoDiscoverAndConnect() {
+        autoDiscoverAndConnect(true);
+    }
+
+    public void autoDiscoverAndConnect(boolean promptIfNotFound) {
         userManuallyDisconnected = false;
         Optional<InstanceDiscovery.DiscoveredSession> sessionOpt = InstanceDiscovery.findActiveSession();
         if (sessionOpt.isPresent()) {
             this.currentSession = sessionOpt.get();
             connectButton.setEnabled(true);
             connectButton.setText("Connect (PID " + currentSession.pid() + ")");
-            statusBadge.setText("  READY TO CONNECT  ");
+            statusBadge.setText("Ready to connect");
             statusBadge.setBackground(new Color(30, 100, 160));
+
+            if (currentSession.getModsDirectory() != null && Files.isDirectory(currentSession.getModsDirectory())) {
+                selectOrAddInstanceFolder(currentSession.getModsDirectory(), "Active Instance (" + currentSession.loader() + ")");
+            }
 
             // Connect immediately
             connectToSession(currentSession);
-        } else {
+        } else if (promptIfNotFound) {
             int choice = JOptionPane.showOptionDialog(this,
                     "No active Modlens Minecraft session was found automatically.\n" +
                             "Ensure Minecraft 1.21.1 is running with the Modlens mod loaded.\n\n" +
@@ -1779,6 +2457,9 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
                         this.currentSession = manualOpt.get();
                         connectButton.setEnabled(true);
                         connectButton.setText("Connect (PID " + currentSession.pid() + ")");
+                        if (currentSession.getModsDirectory() != null && Files.isDirectory(currentSession.getModsDirectory())) {
+                            selectOrAddInstanceFolder(currentSession.getModsDirectory(), "Manual Instance (" + currentSession.loader() + ")");
+                        }
                         connectToSession(currentSession);
                     } else {
                         JOptionPane.showMessageDialog(this,
@@ -1806,7 +2487,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
                 client.close();
             }
             URI uri = new URI("ws://127.0.0.1:" + session.port());
-            statusBadge.setText("  CONNECTING...  ");
+            statusBadge.setText("Connecting…");
             statusBadge.setBackground(new Color(180, 120, 20));
 
             this.client = new ModlensClient(uri, session.authToken(), this);
@@ -1821,8 +2502,9 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     @Override
     public void onConnected() {
         SwingUtilities.invokeLater(() -> {
-            statusBadge.setText("  AUTHENTICATING...  ");
+            statusBadge.setText("Authenticating…");
             statusBadge.setBackground(new Color(180, 120, 20));
+            updateSafetyLockState();
         });
     }
 
@@ -1843,7 +2525,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         }
         SwingUtilities.invokeLater(() -> {
             loadHistoricalSessions();
-            statusBadge.setText("  CONNECTED (MC " + env.minecraftVersion() + ")  ");
+            statusBadge.setText("Connected · " + env.minecraftVersion());
             statusBadge.setBackground(new Color(40, 140, 60));
             connectButton.setText("Disconnect");
             connectButton.setEnabled(true);
@@ -1857,6 +2539,15 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
                 modsTableModel.addRow(new Object[]{mod.modId(), mod.displayName(), mod.version()});
             }
             modCountLabel.setText(env.installedMods().size() + " mods detected in session");
+
+            if (currentSession != null && currentSession.getModsDirectory() != null) {
+                Path sessionMods = currentSession.getModsDirectory();
+                if (Files.isDirectory(sessionMods)) {
+                    selectOrAddInstanceFolder(sessionMods, "Active Instance (" + env.loaderName() + ")");
+                }
+            }
+            updateSafetyLockState();
+            refreshModFiles();
 
             // Populate Session Details Tab
             StringBuilder sb = new StringBuilder();
@@ -1943,7 +2634,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             }
 
             // Switch to the profiler tab so the user sees results immediately
-            mainTabs.setSelectedIndex(2);
+            showPage("CPU profiler");
 
             // Update diagnostics with the new profiling report
             latestProfilingReport = report;
@@ -2020,9 +2711,9 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
                 if (sample.type() == MetricType.TICK_TIME_MS) {
                     double mspt = sample.value();
                     msptValueLabel.setText(String.format("%.1f ms", mspt));
-                    if (mspt < 35.0) msptValueLabel.setForeground(new Color(60, 200, 90));
-                    else if (mspt < 50.0) msptValueLabel.setForeground(new Color(230, 180, 50));
-                    else msptValueLabel.setForeground(new Color(240, 80, 80));
+                    if (mspt < 35.0) msptValueLabel.setForeground(new Color(42, 101, 61));
+                    else if (mspt < 50.0) msptValueLabel.setForeground(new Color(135, 88, 12));
+                    else msptValueLabel.setForeground(new Color(164, 55, 51));
 
                     double tps = Math.min(20.0, 1000.0 / Math.max(50.0, mspt));
                     tpsValueLabel.setText(String.format("%.1f / 20.0", tps));
@@ -2069,7 +2760,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
     @Override
     public void onDisconnected(int code, String reason, boolean remote) {
         SwingUtilities.invokeLater(() -> {
-            statusBadge.setText("  DISCONNECTED  ");
+            statusBadge.setText("Disconnected");
             statusBadge.setBackground(new Color(70, 73, 75));
             connectButton.setText(currentSession != null ? "Connect" : "Disconnected");
             startProfilingBtn.setEnabled(false);
@@ -2077,13 +2768,14 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
             if (runDiagnosticsBtn != null) {
                 runDiagnosticsBtn.setEnabled(false);
             }
+            updateSafetyLockState();
         });
     }
 
     @Override
     public void onError(Throwable throwable) {
         SwingUtilities.invokeLater(() -> {
-            statusBadge.setText("  ERROR  ");
+            statusBadge.setText("Connection error");
             statusBadge.setBackground(new Color(180, 40, 40));
         });
     }

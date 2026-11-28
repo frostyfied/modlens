@@ -11,7 +11,9 @@ import java.nio.file.Paths;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * SQLite-backed local persistence manager.
@@ -97,6 +99,33 @@ public class DatabaseManager implements AutoCloseable {
                         start_coordinates TEXT
                     );
                 """);
+
+                boolean hasPayload = false;
+                try (ResultSet columns = stmt.executeQuery("PRAGMA table_info(benchmark_runs)")) {
+                    while (columns.next()) {
+                        hasPayload |= "result_json".equals(columns.getString("name"));
+                    }
+                }
+                if (!hasPayload) stmt.execute("ALTER TABLE benchmark_runs ADD COLUMN result_json TEXT");
+
+                stmt.execute("""
+                    CREATE TABLE IF NOT EXISTS mod_state_history (
+                        instance_dir TEXT,
+                        base_name TEXT,
+                        file_name TEXT,
+                        is_enabled INTEGER,
+                        last_disabled_at_ms INTEGER,
+                        last_enabled_at_ms INTEGER,
+                        PRIMARY KEY (instance_dir, base_name)
+                    );
+                """);
+
+                stmt.execute("""
+                    CREATE TABLE IF NOT EXISTS app_settings (
+                        setting_key TEXT PRIMARY KEY,
+                        setting_value TEXT
+                    );
+                """);
             }
         } catch (Exception e) {
             throw new RuntimeException("Failed to initialize SQLite storage at " + dbPath, e);
@@ -180,8 +209,8 @@ public class DatabaseManager implements AutoCloseable {
 
     public synchronized void saveBenchmarkRun(String sessionId, BenchmarkResult result) {
         String sql = """
-            INSERT INTO benchmark_runs(benchmark_id, session_id, test_name, scenario, started_at_ms, duration_ms, avg_fps, p1_low_fps, avg_mspt, p95_mspt, world_seed, dimension, start_coordinates)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO benchmark_runs(benchmark_id, session_id, test_name, scenario, started_at_ms, duration_ms, avg_fps, p1_low_fps, avg_mspt, p95_mspt, world_seed, dimension, start_coordinates, result_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(benchmark_id) DO NOTHING;
         """;
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -198,6 +227,7 @@ public class DatabaseManager implements AutoCloseable {
             ps.setString(11, result.worldSeed());
             ps.setString(12, result.dimension());
             ps.setString(13, result.startCoordinates());
+            ps.setString(14, com.modlens.core.protocol.JsonCodec.toJson(result));
             ps.executeUpdate();
         } catch (SQLException e) {
             e.printStackTrace();
@@ -238,6 +268,11 @@ public class DatabaseManager implements AutoCloseable {
         try (Statement stmt = connection.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
             while (rs.next()) {
+                String payload = rs.getString("result_json");
+                if (payload != null) {
+                    list.add(com.modlens.core.protocol.JsonCodec.fromJson(payload, BenchmarkResult.class));
+                    continue;
+                }
                 BenchmarkScenario scenario;
                 try {
                     scenario = BenchmarkScenario.valueOf(rs.getString("scenario"));
@@ -273,6 +308,83 @@ public class DatabaseManager implements AutoCloseable {
             e.printStackTrace();
         }
         return list;
+    }
+
+    public synchronized void recordModState(String instanceDir, String baseName, String fileName, boolean isEnabled, long timestampMs) {
+        String sql = """
+            INSERT INTO mod_state_history (instance_dir, base_name, file_name, is_enabled, last_disabled_at_ms, last_enabled_at_ms)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(instance_dir, base_name) DO UPDATE SET
+                file_name = excluded.file_name,
+                is_enabled = excluded.is_enabled,
+                last_disabled_at_ms = CASE WHEN excluded.is_enabled = 0 THEN excluded.last_disabled_at_ms ELSE mod_state_history.last_disabled_at_ms END,
+                last_enabled_at_ms = CASE WHEN excluded.is_enabled = 1 THEN excluded.last_enabled_at_ms ELSE mod_state_history.last_enabled_at_ms END;
+        """;
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setString(1, instanceDir);
+            ps.setString(2, baseName);
+            ps.setString(3, fileName);
+            ps.setInt(4, isEnabled ? 1 : 0);
+            ps.setLong(5, isEnabled ? 0L : timestampMs);
+            ps.setLong(6, isEnabled ? timestampMs : 0L);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+    }
+
+    public synchronized Map<String, ModStateRecord> getModStateHistory(String instanceDir) {
+        Map<String, ModStateRecord> map = new HashMap<>();
+        String sql = "SELECT * FROM mod_state_history WHERE instance_dir = ?;";
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setString(1, instanceDir);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String baseName = rs.getString("base_name");
+                    map.put(baseName, new ModStateRecord(
+                            rs.getString("instance_dir"),
+                            baseName,
+                            rs.getString("file_name"),
+                            rs.getInt("is_enabled") == 1,
+                            rs.getLong("last_disabled_at_ms"),
+                            rs.getLong("last_enabled_at_ms")
+                    ));
+                }
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return map;
+    }
+
+    public synchronized void saveAppSetting(String key, String value) {
+        String sql = """
+            INSERT INTO app_settings (setting_key, setting_value)
+            VALUES (?, ?)
+            ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value;
+        """;
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setString(1, key);
+            ps.setString(2, value);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+    }
+
+    public synchronized String getAppSetting(String key, String defaultValue) {
+        String sql = "SELECT setting_value FROM app_settings WHERE setting_key = ?;";
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.setString(1, key);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return rs.getString("setting_value");
+                }
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return defaultValue;
     }
 
     public Path getDbPath() {

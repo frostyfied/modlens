@@ -63,7 +63,7 @@ public class ReportExporter {
             sb.append("| Metric | Measured | Target / Notes |\n");
             sb.append("| :--- | :--- | :--- |\n");
             sb.append(String.format("| **Server MSPT** | **%.1f ms** (p95: %.1f ms) | Target: < 50.0 ms (20 TPS) |\n", summary.avgMspt(), summary.p95Mspt()));
-            sb.append(String.format("| **Client FPS** | **%.0f FPS** (5%% Low: %.0f FPS) | Client Smoothness |\n", summary.avgFps(), summary.p5Fps()));
+            sb.append(String.format("| **Client FPS** | **%.0f FPS** (5th percentile of sampled FPS: %.0f FPS) | Client Smoothness |\n", summary.avgFps(), summary.p5Fps()));
             sb.append(String.format("| **JVM Heap** | **%.1f%%** (Peak: %d MB) | Out of %d MB |\n", summary.heapUtilizationPercent(), summary.maxHeapUsedBytes() / (1024 * 1024), summary.latestHeapMaxBytes() / (1024 * 1024)));
             sb.append(String.format("| **Loaded Chunks** | **%d** | Active Chunks |\n", summary.latestLoadedChunks()));
         }
@@ -109,11 +109,13 @@ public class ReportExporter {
 
         if (!data.benchmarks().isEmpty()) {
             sb.append("\n## Repeatable Benchmarks\n\n");
-            sb.append("| Run ID | Name | Scenario | Avg FPS | 1% Low | Avg MSPT | p95 MSPT |\n");
-            sb.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n");
+            sb.append("| Run ID | Name | Scenario | Avg FPS | 1% Low | Avg MSPT | p95 MSPT | p99 frame ms | New chunks |\n");
+            sb.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n");
             for (BenchmarkResult b : data.benchmarks()) {
-                sb.append(String.format("| #%s | %s | %s | %.1f | %.1f | %.1f ms | %.1f ms |\n",
-                        b.benchmarkId(), b.testName(), b.scenario().name(), b.avgFps(), b.p1LowFps(), b.avgMspt(), b.p95Mspt()));
+                sb.append(String.format("| #%s | %s | %s | %.1f | %.1f | %.1f ms | %.1f ms | %s | %s |\n",
+                        b.benchmarkId(), b.testName(), b.scenario().name(), b.avgFps(), b.p1LowFps(), b.avgMspt(), b.p95Mspt(),
+                        b.evidence() == null || b.renderFrameCount() < 100 ? "N/A" : String.format("%.2f", b.evidence().p99FrameMs()),
+                        b.evidence() == null || b.serverTickCount() == 0 ? "N/A" : b.generatedChunks()));
             }
         }
 
@@ -165,7 +167,7 @@ public class ReportExporter {
         if (summary != null && summary.tickSampleCount() > 0) {
             html.append("<h2>Performance Summary</h2>\n<div class=\"grid\">\n");
             html.append(String.format("  <div class=\"card\"><div class=\"card-title\">SERVER MSPT</div><div class=\"card-value\">%.1f ms</div><div class=\"card-sub\">p95: %.1f ms (Target: &lt;50ms)</div></div>\n", summary.avgMspt(), summary.p95Mspt()));
-            html.append(String.format("  <div class=\"card\"><div class=\"card-title\">CLIENT FPS</div><div class=\"card-value\">%.0f FPS</div><div class=\"card-sub\">5%% Low: %.0f FPS</div></div>\n", summary.avgFps(), summary.p5Fps()));
+            html.append(String.format("  <div class=\"card\"><div class=\"card-title\">CLIENT FPS</div><div class=\"card-value\">%.0f FPS</div><div class=\"card-sub\">5th percentile of sampled FPS: %.0f FPS</div></div>\n", summary.avgFps(), summary.p5Fps()));
             html.append(String.format("  <div class=\"card\"><div class=\"card-title\">JVM HEAP UTILIZATION</div><div class=\"card-value\">%.1f%%</div><div class=\"card-sub\">Peak: %d MB / %d MB</div></div>\n", summary.heapUtilizationPercent(), summary.maxHeapUsedBytes() / (1024 * 1024), summary.latestHeapMaxBytes() / (1024 * 1024)));
             html.append(String.format("  <div class=\"card\"><div class=\"card-title\">LOADED CHUNKS</div><div class=\"card-value\">%d</div><div class=\"card-sub\">Active Chunks in Level</div></div>\n", summary.latestLoadedChunks()));
             html.append("</div>\n");
@@ -215,10 +217,12 @@ public class ReportExporter {
 
         if (!data.benchmarks().isEmpty()) {
             html.append("<h2>Repeatable Benchmark History</h2>\n");
-            html.append("<table><thead><tr><th>ID</th><th>Name</th><th>Scenario</th><th>Avg FPS</th><th>1% Low</th><th>Avg MSPT</th><th>p95 MSPT</th></tr></thead><tbody>\n");
+            html.append("<table><thead><tr><th>ID</th><th>Name</th><th>Scenario</th><th>Avg FPS</th><th>1% Low</th><th>Avg MSPT</th><th>p95 MSPT</th><th>p99 frame ms</th><th>New chunks</th></tr></thead><tbody>\n");
             for (BenchmarkResult b : data.benchmarks()) {
-                html.append(String.format("<tr><td>#%s</td><td><strong>%s</strong></td><td>%s</td><td>%.1f</td><td>%.1f</td><td>%.1f ms</td><td>%.1f ms</td></tr>\n",
-                        b.benchmarkId(), b.testName(), b.scenario().name(), b.avgFps(), b.p1LowFps(), b.avgMspt(), b.p95Mspt()));
+                html.append(String.format("<tr><td>#%s</td><td><strong>%s</strong></td><td>%s</td><td>%.1f</td><td>%.1f</td><td>%.1f ms</td><td>%.1f ms</td><td>%s</td><td>%s</td></tr>\n",
+                        b.benchmarkId(), b.testName(), b.scenario().name(), b.avgFps(), b.p1LowFps(), b.avgMspt(), b.p95Mspt(),
+                        b.evidence() == null || b.renderFrameCount() < 100 ? "N/A" : String.format("%.2f", b.evidence().p99FrameMs()),
+                        b.evidence() == null || b.serverTickCount() == 0 ? "N/A" : b.generatedChunks()));
             }
             html.append("</tbody></table>\n");
         }

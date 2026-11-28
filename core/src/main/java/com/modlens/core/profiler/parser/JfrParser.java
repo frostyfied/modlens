@@ -33,6 +33,8 @@ public class JfrParser {
         Map<String, Long> modCounts = new HashMap<>();
         List<GcPauseEvent> gcPauses = new ArrayList<>();
 
+        record StackKey(long second, String thread, String leaf, String caller) {}
+        Map<StackKey, Long> buckets = new LinkedHashMap<>();
         long totalSamples = 0;
         Instant minTime = null;
         Instant maxTime = null;
@@ -65,10 +67,20 @@ public class JfrParser {
                             String modId = attributor.attributeClass(className);
                             modCounts.merge(modId, 1L, Long::sum);
 
+                            String caller = "unknown";
+                            for (var frame : stackTrace.getFrames()) {
+                                var method = frame.getMethod();
+                                if (method == null) continue;
+                                String owner = attributor.attributeClass(method.getType().getName());
+                                if (attributor.isThirdPartyMod(owner)) { caller = owner; break; }
+                            }
+                            var thread = event.getThread("sampledThread");
+                            String name = thread == null ? "unknown" : thread.getJavaName();
+                            buckets.merge(new StackKey(eventTime.getEpochSecond(), name, modId, caller), 1L, Long::sum);
                             totalSamples++;
                         }
                     }
-                } else if ("jdk.GarbageCollection".equals(eventName)) {
+                } else if ("jdk.GCPhasePause".equals(eventName)) {
                     Duration duration = event.getDuration();
                     double durationMs = duration != null ? duration.toNanos() / 1_000_000.0 : 0.0;
                     String name = event.hasField("name") ? event.getString("name") : "GC";
@@ -117,7 +129,9 @@ public class JfrParser {
                 hotspots,
                 gcPauses,
                 totalGcPauseMs,
-                modCounts
+                modCounts,
+                buckets.entrySet().stream().map(entry -> new ProfilingReport.StackBucket(entry.getKey().second(),
+                        entry.getKey().thread(), entry.getKey().leaf(), entry.getKey().caller(), entry.getValue())).toList()
         );
     }
 }

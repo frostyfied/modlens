@@ -5,9 +5,9 @@ package com.modlens.core.startup;
  */
 public enum StartupPhase {
     JVM_BOOTSTRAP("JVM Bootstrap & Classloading", "Process spawn until Modlens initialization"),
-    MOD_CONSTRUCTION("Mod Discovery & Construction", "Mod scanning, dependency sorting, and constructor execution"),
-    COMMON_SETUP("Common Lifecycle & Registries", "Block, item, and entity registries and FML common setup"),
-    CLIENT_RESOURCE_LOAD("Textures, Models & Shaders", "Client setup, resource reload, texture stitching, and model baking"),
+    MOD_CONSTRUCTION("Mod initialization to common setup", "Elapsed time between observed lifecycle events"),
+    COMMON_SETUP("Common setup to client setup", "Elapsed time between setup callbacks"),
+    CLIENT_RESOURCE_LOAD("Client setup to title screen", "Elapsed time until the title screen opens"),
     MAIN_MENU_READY("Title Screen Ready", "Main menu rendering and player input ready");
 
     private final String displayName;

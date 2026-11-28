@@ -9,22 +9,21 @@ import com.modlens.core.protocol.MessageType;
 import com.modlens.core.protocol.ProtocolMessage;
 import com.modlens.core.protocol.JsonCodec;
 import com.modlens.neoforge.ipc.ModlensLocalServer;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLEnvironment;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
-import java.util.concurrent.CopyOnWriteArrayList;
+import com.modlens.core.benchmark.RunEvidence;
+import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
+import java.util.function.Consumer;
 
 /**
  * Game-side execution coordinator for controlled, repeatable benchmarks.
@@ -36,110 +35,121 @@ public class BenchmarkRunner {
     private static final Logger LOGGER = LoggerFactory.getLogger(BenchmarkRunner.class);
 
     private final ModlensLocalServer localServer;
-    private final List<Double> fpsSamples = new CopyOnWriteArrayList<>();
-    private final List<Double> msptSamples = new CopyOnWriteArrayList<>();
+    private final List<Double> frameTimes = new ArrayList<>();
+    private final List<Double> msptSamples = new ArrayList<>();
 
     private volatile BenchmarkState state = BenchmarkState.CANCELLED;
     private volatile BenchmarkConfig currentConfig = null;
 
-    private long benchmarkStartNano = 0;
-    private int totalWarmupTicks = 0;
-    private int totalMeasureTicks = 0;
-    private int elapsedWarmupTicks = 0;
-    private int elapsedMeasureTicks = 0;
-
-    // Original player state to restore upon completion/cancellation
-    private double originalX = 0, originalY = 0, originalZ = 0;
-    private float originalYaw = 0, originalPitch = 0;
-    private boolean hasOriginalPosition = false;
 
     // Movement automation & fixed anchor state
-    private double startX = 0, startY = 100, startZ = 0;
-    private double endX = 0, endY = 100, endZ = 300;
-    private float startYaw = 0, startPitch = 0;
+    double startX = 0, startY = 100, startZ = 0;
+    double endX = 0, endY = 100, endZ = 300;
+    float startYaw = 0, startPitch = 0;
     private boolean pregenerationCompleted = false;
 
     // Server-side timing
     private long serverTickStartNano = 0;
     private int serverTickCount = 0;
-    private int renderFrameCount = 0;
 
     // Environment snapshot
     private String worldSeed = "Unknown";
-    private String dimension = "minecraft:overworld";
-    private String startLocation = "0, 100, 0";
+    String dimension = "minecraft:overworld";
+    String startLocation = "0, 100, 0";
     private int generatedChunksCount = 0;
     private int loadedChunksCount = 0;
+
+    long measurementStart, previousFrame, nextProgress, warmupStart;
+    private long measuredEpoch;
+    private long peakUsed, heapSum, heapCount;
+    private int preparationIndex, routeIndex;
+    final List<Double> serverRoundTripMs = new ArrayList<>();
+    private final List<Double> chunkReadyMs = new ArrayList<>();
+    private static final net.minecraft.server.level.TicketType<Long> PROBE_TICKET =
+            net.minecraft.server.level.TicketType.create("modlens_probe", Long::compare, 600);
+    private net.minecraft.world.level.ChunkPos requestedChunk;
+    private long requestStart, refreshTicketAt;
+    private ServerLevel requestLevel;
+    final Map<String, String> settings = new TreeMap<>();
+    private Consumer<BenchmarkResult> completed = result -> {};
+
+    interface Driver {
+        boolean prepare(BenchmarkConfig config);
+        void move(BenchmarkConfig config);
+        void restore();
+        void execute(Runnable task);
+    }
+    Driver driver;
+
+    public void onCompleted(Consumer<BenchmarkResult> callback) { completed = callback; }
+
+    public void requestStart(BenchmarkConfig config) {
+        if (driver != null) {
+            driver.execute(() -> startBenchmark(config));
+        } else if (ServerLifecycleHooks.getCurrentServer() != null) {
+            ServerLifecycleHooks.getCurrentServer().execute(() -> startBenchmark(config));
+        }
+    }
+
+    public void requestCancel() {
+        if (driver != null) driver.execute(this::cancelBenchmark);
+        else if (ServerLifecycleHooks.getCurrentServer() != null)
+            ServerLifecycleHooks.getCurrentServer().execute(this::cancelBenchmark);
+    }
 
     public BenchmarkRunner(ModlensLocalServer localServer) {
         this.localServer = Objects.requireNonNull(localServer, "localServer cannot be null");
     }
 
     public synchronized void startBenchmark(BenchmarkConfig config) {
+        if (state == BenchmarkState.WARMING_UP || state == BenchmarkState.MEASURING) {
+            broadcastProgress();
+            return;
+        }
         this.currentConfig = Objects.requireNonNull(config, "config cannot be null");
         this.state = BenchmarkState.WARMING_UP;
-        this.totalWarmupTicks = config.warmupDurationSec() * 20;
-        this.totalMeasureTicks = config.testDurationSec() * 20;
-        this.elapsedWarmupTicks = 0;
-        this.elapsedMeasureTicks = 0;
         this.serverTickCount = 0;
-        this.renderFrameCount = 0;
-        this.fpsSamples.clear();
+        this.frameTimes.clear();
         this.msptSamples.clear();
         this.generatedChunksCount = 0;
         this.loadedChunksCount = 0;
         this.pregenerationCompleted = false;
-        this.benchmarkStartNano = System.nanoTime();
 
-        // Snapshot original player position and set up fixed anchor
-        if (FMLEnvironment.dist == Dist.CLIENT) {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc != null && mc.player != null) {
-                LocalPlayer p = mc.player;
-                this.originalX = p.getX();
-                this.originalY = p.getY();
-                this.originalZ = p.getZ();
-                this.originalYaw = p.getYRot();
-                this.originalPitch = p.getXRot();
-                this.hasOriginalPosition = true;
-
-                // Determine anchor point
-                if (config.customAnchorX() != null) {
-                    this.startX = config.customAnchorX();
-                    this.startY = config.customAnchorY() != null ? config.customAnchorY() : p.getY();
-                    this.startZ = config.customAnchorZ() != null ? config.customAnchorZ() : p.getZ();
-                    this.startYaw = config.customAnchorYaw() != null ? config.customAnchorYaw() : 0.0f;
-                    this.startPitch = config.customAnchorPitch() != null ? config.customAnchorPitch() : 0.0f;
-                } else {
-                    this.startX = Math.floor(p.getX()) + 0.5;
-                    this.startY = Math.floor(p.getY());
-                    this.startZ = Math.floor(p.getZ()) + 0.5;
-                    // Standardize: Look strictly North (0.0°) with level horizon (0.0°) for 1:1 view frustum
-                    this.startYaw = 0.0f;
-                    this.startPitch = 0.0f;
-                }
-
-                this.startLocation = String.format("X: %.0f, Y: %.0f, Z: %.0f (Yaw: %.0f°)", startX, startY, startZ, startYaw);
-
-                // Teleport player to start anchor immediately
-                p.setPos(startX, startY, startZ);
-                p.setYRot(startYaw);
-                p.setXRot(startPitch);
-                p.setDeltaMovement(0, 0, 0);
-
-                // Waypoint flight trajectory along looking direction
-                double rad = Math.toRadians(startYaw);
-                double dist = config.flightDistanceBlocks();
-                this.endX = startX - Math.sin(rad) * dist;
-                this.endY = startY;
-                this.endZ = startZ + Math.cos(rad) * dist;
-
-                if (mc.level != null) {
-                    this.dimension = mc.level.dimension().location().toString();
-                }
-            }
+        warmupStart = System.nanoTime();
+        measurementStart = previousFrame = nextProgress = peakUsed = heapSum = heapCount = 0;
+        preparationIndex = routeIndex = 0;
+        chunkReadyMs.clear();
+        serverRoundTripMs.clear();
+        worldSeed = "Unknown";
+        settings.clear();
+        settings.put("java", System.getProperty("java.version"));
+        settings.put("side", FMLEnvironment.dist.name());
+        settings.put("minecraft", net.minecraft.SharedConstants.getCurrentVersion().getName());
+        settings.put("neoforge", ModList.get().getModContainerById("neoforge").map(
+                mod -> mod.getModInfo().getVersion().toString()).orElse("unknown"));
+        settings.put("os", System.getProperty("os.name") + " " + System.getProperty("os.arch"));
+        settings.put("jvmFlags", java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
+                .filter(arg -> arg.startsWith("-Xmx") || arg.startsWith("-Xms") || arg.startsWith("-XX:"))
+                .collect(java.util.stream.Collectors.joining(" ")));
+        settings.put("heapLimit", Long.toString(Runtime.getRuntime().maxMemory()));
+        pregenerationCompleted = !config.pregenerateChunks();
+        if (driver != null && !driver.prepare(config)) {
+            cancelBenchmark();
+            return;
         }
-
+        if (driver == null) {
+            var server = ServerLifecycleHooks.getCurrentServer();
+            var spawn = server.overworld().getSharedSpawnPos();
+            startX = config.customAnchorX() == null ? spawn.getX() : config.customAnchorX();
+            startZ = config.customAnchorZ() == null ? spawn.getZ() : config.customAnchorZ();
+            endX = startX;
+            endZ = startZ + config.flightDistanceBlocks();
+            startLocation = "Server anchor " + startX + ", " + startZ;
+        }
+        if (driver == null && config.scenario() == BenchmarkScenario.FLIGHT_WAYPOINT) {
+            cancelBenchmark();
+            return;
+        }
         LOGGER.info("[Modlens-Benchmark] Starting benchmark '{}' (Scenario: {}, Anchor: {}, Pre-gen: {})",
                 config.testName(), config.scenario().getDisplayName(), startLocation, config.pregenerateChunks());
 
@@ -150,7 +160,7 @@ public class BenchmarkRunner {
         if (state == BenchmarkState.WARMING_UP || state == BenchmarkState.MEASURING) {
             LOGGER.info("[Modlens-Benchmark] Benchmark '{}' cancelled by user", currentConfig != null ? currentConfig.testName() : "");
             this.state = BenchmarkState.CANCELLED;
-            restorePlayerPosition();
+            if (driver != null) driver.restore();
             broadcastProgress();
         }
     }
@@ -159,88 +169,68 @@ public class BenchmarkRunner {
         return state;
     }
 
-    @SubscribeEvent
-    public void onClientTick(ClientTickEvent.Post event) {
-        if (state != BenchmarkState.WARMING_UP && state != BenchmarkState.MEASURING) {
-            return;
+    public void recordFrame(long now) {
+        if (state != BenchmarkState.MEASURING) return;
+        if (previousFrame != 0 && now > previousFrame) frameTimes.add((now - previousFrame) / 1e6);
+        previousFrame = now;
+    }
+
+    public synchronized void clientTick() {
+        if (state != BenchmarkState.WARMING_UP && state != BenchmarkState.MEASURING) return;
+        driver.move(currentConfig);
+        if (state == BenchmarkState.CANCELLED) return;
+        advance(System.nanoTime());
+    }
+
+    private void advance(long now) {
+        if (!pregenerationCompleted) return;
+        if (state == BenchmarkState.WARMING_UP && now - warmupStart >= currentConfig.warmupDurationSec() * 1_000_000_000L) {
+            state = BenchmarkState.MEASURING;
+            measurementStart = now;
+            measuredEpoch = System.currentTimeMillis();
         }
-
-        Minecraft mc = Minecraft.getInstance();
-        if (mc == null) return;
-
-        // Waypoint flight automation
-        if (currentConfig != null && currentConfig.scenario() == BenchmarkScenario.FLIGHT_WAYPOINT && mc.player != null) {
-            driveWaypointFlight(mc.player);
-        } else if (currentConfig != null && currentConfig.scenario() == BenchmarkScenario.IDLE_STATIONARY && mc.player != null) {
-            // Lock position for stationary test
-            mc.player.setPos(startX, startY, startZ);
-            mc.player.setYRot(startYaw);
-            mc.player.setXRot(startPitch);
-            mc.player.setDeltaMovement(0, 0, 0);
-        }
-
-        // Measure FPS
-        int fps = mc.getFps();
-        if (fps > 0) {
-            renderFrameCount++;
-            if (state == BenchmarkState.MEASURING) {
-                fpsSamples.add((double) fps);
-            }
-        }
-
-        // Progress state machine
-        if (state == BenchmarkState.WARMING_UP) {
-            elapsedWarmupTicks++;
-            if (elapsedWarmupTicks >= totalWarmupTicks) {
-                LOGGER.info("[Modlens-Benchmark] Warmup complete. Beginning measurement phase...");
-                this.state = BenchmarkState.MEASURING;
-                this.fpsSamples.clear();
-                this.msptSamples.clear();
-            }
-            if (elapsedWarmupTicks % 10 == 0) broadcastProgress();
-        } else if (state == BenchmarkState.MEASURING) {
-            elapsedMeasureTicks++;
-            if (elapsedMeasureTicks % 10 == 0) broadcastProgress();
-
-            if (elapsedMeasureTicks >= totalMeasureTicks) {
+        if (state == BenchmarkState.MEASURING) {
+            Runtime runtime = Runtime.getRuntime();
+            long used = runtime.totalMemory() - runtime.freeMemory();
+            peakUsed = Math.max(peakUsed, used);
+            heapSum += used;
+            heapCount++;
+            if (now - measurementStart >= currentConfig.testDurationSec() * 1_000_000_000L) {
                 finishAndGenerateResult();
+                return;
             }
         }
-    }
-
-    private void driveWaypointFlight(LocalPlayer player) {
-        if (state == BenchmarkState.MEASURING && totalMeasureTicks > 0) {
-            double progress = (double) elapsedMeasureTicks / totalMeasureTicks;
-            progress = Math.max(0.0, Math.min(1.0, progress));
-
-            double currentX = startX + progress * (endX - startX);
-            double currentY = startY;
-            double currentZ = startZ + progress * (endZ - startZ);
-
-            player.setPos(currentX, currentY, currentZ);
-            player.setDeltaMovement(0, 0, 0);
-            player.setYRot(startYaw);
-            player.setXRot(startPitch);
+        if (now >= nextProgress) {
+            nextProgress = now + 500_000_000L;
+            broadcastProgress();
         }
     }
 
     @SubscribeEvent
-    public void onServerTickPre(ServerTickEvent.Pre event) {
+    public synchronized void onChunkLoad(ChunkEvent.Load event) {
+        if (state != BenchmarkState.MEASURING || event.getLevel().isClientSide()) return;
+        if (event.isNewChunk()) generatedChunksCount++;
+        else loadedChunksCount++;
+    }
+
+    @SubscribeEvent
+    public synchronized void onServerTickPre(ServerTickEvent.Pre event) {
         if (state == BenchmarkState.WARMING_UP || state == BenchmarkState.MEASURING) {
             this.serverTickStartNano = System.nanoTime();
         }
     }
 
     @SubscribeEvent
-    public void onServerTickPost(ServerTickEvent.Post event) {
+    public synchronized void onServerTickPost(ServerTickEvent.Post event) {
         if (state != BenchmarkState.WARMING_UP && state != BenchmarkState.MEASURING) {
+            releaseTicket();
             return;
         }
 
         long endNano = System.nanoTime();
         if (serverTickStartNano > 0) {
             double mspt = (endNano - serverTickStartNano) / 1_000_000.0;
-            if (state == BenchmarkState.MEASURING) {
+            if (state == BenchmarkState.MEASURING && serverTickStartNano >= measurementStart) {
                 serverTickCount++;
                 msptSamples.add(mspt);
             }
@@ -254,67 +244,76 @@ public class BenchmarkRunner {
                 } catch (Exception ignored) {}
             }
 
-            // Normalize weather, time of day, and pre-generate chunks once during warmup
-            if (state == BenchmarkState.WARMING_UP && !pregenerationCompleted) {
-                this.pregenerationCompleted = true;
-                ServerLevel level = server.overworld();
-                if (level != null) {
-                    try {
-                        level.setDayTime(6000L); // Set time to noon for consistent lighting
-                        level.setWeatherParameters(60000, 0, false, false);
-
-                        if (currentConfig != null && currentConfig.pregenerateChunks()) {
-                            pregenerateCorridor(level);
-                        }
-                    } catch (Exception e) {
-                        LOGGER.warn("[Modlens-Benchmark] Could not normalize level state", e);
+            for (var level : server.getAllLevels()) {
+                if (!level.dimension().location().toString().equals(dimension)) continue;
+                if (!pregenerationCompleted) {
+                    int x = (int) Math.floor(Math.min(startX, endX) / 16) - 4;
+                    int z = (int) Math.floor(Math.min(startZ, endZ) / 16) - 4;
+                    int width = (int) Math.floor(Math.max(startX, endX) / 16) + 5 - x;
+                    int depth = (int) Math.floor(Math.max(startZ, endZ) / 16) + 5 - z;
+                    if (currentConfig.scenario() == BenchmarkScenario.WORLD_GEN_STRESS) {
+                        x = (int) Math.floor(startX / 16) + 32;
+                        z = (int) Math.floor(startZ / 16);
+                        width = routeLength();
+                        depth = 1;
                     }
+                    if (probe(level, x + preparationIndex % width, z + preparationIndex / width, false)
+                            && ++preparationIndex >= width * depth) {
+                        pregenerationCompleted = true;
+                        warmupStart = System.nanoTime();
+                    }
+                } else if (state == BenchmarkState.MEASURING && currentConfig.scenario() == BenchmarkScenario.WORLD_GEN_STRESS) {
+                    // Request a corridor outside spawn. One outstanding request bounds our contribution to the queue.
+                    if (routeIndex < routeLength() && probe(level, (int) Math.floor(startX / 16) + 32 + routeIndex,
+                            (int) Math.floor(startZ / 16), true)) routeIndex++;
                 }
+                break;
             }
         }
+        if (FMLEnvironment.dist == Dist.DEDICATED_SERVER) advance(System.nanoTime());
     }
 
-    private void pregenerateCorridor(ServerLevel level) {
-        int minChunkX = ((int) Math.min(startX, endX) >> 4) - 4;
-        int maxChunkX = ((int) Math.max(startX, endX) >> 4) + 4;
-        int minChunkZ = ((int) Math.min(startZ, endZ) >> 4) - 4;
-        int maxChunkZ = ((int) Math.max(startZ, endZ) >> 4) + 4;
+    private int routeLength() {
+        return Math.max(1, (int) Math.ceil(currentConfig.flightDistanceBlocks() / 16));
+    }
 
-        LOGGER.info("[Modlens-Benchmark] Pre-generating corridor chunks from ({}, {}) to ({}, {})...",
-                minChunkX, minChunkZ, maxChunkX, maxChunkZ);
+    private boolean probe(ServerLevel level, int x, int z, boolean measure) {
+        if (requestedChunk != null && (requestLevel != level || requestedChunk.x != x || requestedChunk.z != z)) releaseTicket();
+        if (requestedChunk == null) {
+            requestedChunk = new net.minecraft.world.level.ChunkPos(x, z);
+            requestLevel = level;
+            requestStart = System.nanoTime();
+            refreshTicketAt = requestStart;
+        }
+        if (System.nanoTime() >= refreshTicketAt) {
+            refreshTicketAt = System.nanoTime() + 5_000_000_000L;
+            level.getChunkSource().addRegionTicket(PROBE_TICKET, requestedChunk, 2, requestedChunk.toLong());
+        }
+        if (level.getChunkSource().getChunkNow(x, z) == null) return false;
+        if (measure) chunkReadyMs.add((System.nanoTime() - requestStart) / 1e6);
+        releaseTicket();
+        return true;
+    }
 
-        for (int cx = minChunkX; cx <= maxChunkX; cx++) {
-            for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
-                try {
-                    level.getChunkSource().getChunk(cx, cz, ChunkStatus.FULL, true);
-                } catch (Exception ignored) {}
-            }
+    private void releaseTicket() {
+        if (requestedChunk != null) {
+            requestLevel.getChunkSource().removeRegionTicket(PROBE_TICKET, requestedChunk, 2, requestedChunk.toLong());
+            requestedChunk = null;
         }
     }
 
     private synchronized void finishAndGenerateResult() {
         this.state = BenchmarkState.COMPLETED;
-        long durationMs = (System.nanoTime() - benchmarkStartNano) / 1_000_000L;
+        long durationMs = (System.nanoTime() - measurementStart) / 1_000_000L;
 
         // Restore player position to where they were before the benchmark began
-        restorePlayerPosition();
+        if (driver != null) driver.restore();
 
         LOGGER.info("[Modlens-Benchmark] Benchmark '{}' completed (Duration: {}ms, FPS samples: {}, MSPT samples: {})",
-                currentConfig.testName(), durationMs, fpsSamples.size(), msptSamples.size());
+                currentConfig.testName(), durationMs, frameTimes.size(), msptSamples.size());
 
         // Compute FPS statistics
-        List<Double> sortedFps = new ArrayList<>(fpsSamples);
-        Collections.sort(sortedFps);
-
-        double avgFps = sortedFps.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
-        double minFps = sortedFps.isEmpty() ? 0.0 : sortedFps.get(0);
-        double maxFps = sortedFps.isEmpty() ? 0.0 : sortedFps.get(sortedFps.size() - 1);
-        double p5Fps = BenchmarkResult.calculatePercentile(sortedFps, 5.0);
-
-        // 1% Low FPS (average of the lowest 1% of frames)
-        double p1LowFps = calculateLowAverage(sortedFps, 0.01);
-        // 0.1% Low FPS (average of the lowest 0.1% of frames)
-        double p01LowFps = calculateLowAverage(sortedFps, 0.001);
+        var frames = com.modlens.core.benchmark.FrameStatistics.from(frameTimes);
 
         // Compute MSPT statistics
         List<Double> sortedMspt = new ArrayList<>(msptSamples);
@@ -326,11 +325,6 @@ public class BenchmarkRunner {
         double p99Mspt = BenchmarkResult.calculatePercentile(sortedMspt, 99.0);
         double maxMspt = sortedMspt.isEmpty() ? 0.0 : sortedMspt.get(sortedMspt.size() - 1);
 
-        // Memory stats
-        Runtime runtime = Runtime.getRuntime();
-        long peakHeap = runtime.totalMemory();
-        long avgHeap = peakHeap - runtime.freeMemory();
-
         // Installed mods
         List<String> installedModIds = new ArrayList<>();
         ModList.get().getMods().forEach(m -> installedModIds.add(m.getModId()));
@@ -339,16 +333,19 @@ public class BenchmarkRunner {
                 currentConfig.benchmarkId(),
                 currentConfig.testName(),
                 currentConfig.scenario(),
-                System.currentTimeMillis() - durationMs,
+                measuredEpoch,
                 durationMs,
                 serverTickCount,
-                renderFrameCount,
-                avgFps, minFps, maxFps, p5Fps, p1LowFps, p01LowFps,
+                frameTimes.size(),
+                frames.avgFps(), frames.minFps(), frames.maxFps(), frames.p5Fps(), frames.low1(), frames.low01(),
                 avgMspt, p50Mspt, p95Mspt, p99Mspt, maxMspt,
-                peakHeap, avgHeap,
+                peakUsed, heapCount == 0 ? 0 : heapSum / heapCount,
                 generatedChunksCount, loadedChunksCount,
                 worldSeed, dimension, startLocation,
-                installedModIds.size(), installedModIds
+                installedModIds.size(), installedModIds,
+                new RunEvidence(2, currentConfig, frameTimes, msptSamples, settings,
+                        frames.p50(), frames.p95(), frames.p99(), frames.hitches(),
+                        durationMs > 0 ? 1000.0 * serverTickCount / durationMs : 0, chunkReadyMs, serverRoundTripMs)
         );
 
         // Broadcast result to desktop
@@ -358,40 +355,17 @@ public class BenchmarkRunner {
                 JsonCodec.toJson(result)
         );
         localServer.broadcastTelemetry(resultMsg);
+        completed.accept(result);
 
         broadcastProgress();
     }
 
-    private void restorePlayerPosition() {
-        if (hasOriginalPosition && FMLEnvironment.dist == Dist.CLIENT) {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc != null && mc.player != null) {
-                mc.player.setPos(originalX, originalY, originalZ);
-                mc.player.setYRot(originalYaw);
-                mc.player.setXRot(originalPitch);
-                mc.player.setDeltaMovement(0, 0, 0);
-                LOGGER.info("[Modlens-Benchmark] Restored player position to original location ({}, {}, {})",
-                        originalX, originalY, originalZ);
-            }
-        }
-    }
-
-    private double calculateLowAverage(List<Double> sortedValues, double bottomFraction) {
-        if (sortedValues == null || sortedValues.isEmpty()) return 0.0;
-        int count = Math.max(1, (int) Math.ceil(sortedValues.size() * bottomFraction));
-        double sum = 0;
-        for (int i = 0; i < count; i++) {
-            sum += sortedValues.get(i);
-        }
-        return sum / count;
-    }
-
     private void broadcastProgress() {
         int totalSec = currentConfig != null ? currentConfig.warmupDurationSec() + currentConfig.testDurationSec() : 35;
-        int elapsedSec = (elapsedWarmupTicks + elapsedMeasureTicks) / 20;
+        int elapsedSec = (int) Math.min(totalSec, Math.max(0L, (System.nanoTime() - warmupStart) / 1_000_000_000L));
         double pct = totalSec > 0 ? (elapsedSec / (double) totalSec) * 100.0 : 0.0;
 
-        double currentFps = fpsSamples.isEmpty() ? 0.0 : fpsSamples.get(fpsSamples.size() - 1);
+        double currentFps = frameTimes.isEmpty() ? 0.0 : 1000.0 / frameTimes.get(frameTimes.size() - 1);
         double currentMspt = msptSamples.isEmpty() ? 0.0 : msptSamples.get(msptSamples.size() - 1);
 
         BenchmarkProgressPayload progress = new BenchmarkProgressPayload(

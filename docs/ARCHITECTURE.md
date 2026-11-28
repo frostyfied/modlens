@@ -246,5 +246,29 @@ Modlens features local-first, zero-cloud persistence and export capabilities:
    - **Comprehensive Coverage:** Synthesizes environment metadata, telemetry summary metrics (MSPT, FPS, Heap, Chunks), startup phase/mod waterfall breakdown, diagnostic findings with evidence and recommendations, and repeatable benchmark comparison histories.
    - **Export Trigger:** One-click "Export Report" button in the Desktop header with format selection dialog.
 
+---
+
+## 11. Mod Management, Safe Toggling & Process Locking Subsystem
+
+Modlens Desktop includes a local mod manager for inspecting, enabling, and disabling mod JARs across launcher instances with strict process safety:
+
+1. **Instance & Folder Auto-Discovery (`InstanceDiscovery`):**
+   - Automatically discovers mods directories across Prism Launcher instances (`%APPDATA%/PrismLauncher/instances/*` and Unix/macOS paths), CurseForge profiles, Modrinth profiles, default `.minecraft/mods`, and active development runs (`run/mods`).
+   - Supports selecting custom instance folders or browsing arbitrary paths via `JFileChooser`.
+   - Persists the active selection in SQLite `app_settings` across desktop restarts.
+2. **Process Safety Lock Guard (`ModFileManager`):**
+   - **Zero-Corruption Principle:** The Windows OS and JVM file locking hold exclusive open handles on active mod JARs during Minecraft execution. Modifying or renaming files while Minecraft is running can corrupt state or cause process crashes.
+   - **Dual Liveness Check:** Checks if Minecraft is active via either:
+     1. Active WebSocket IPC connection (`client != null && client.isOpen() && client.isAuthenticated()`)
+     2. OS process handle (`session.pid() > 0 && ProcessHandle.of(pid).isAlive()`)
+   - **Dynamic Safety State:** When running, toggling controls are disabled, and the UI displays `🔒 LOCKED: Minecraft is running (PID ...) — Mod modifications disabled for safety.` When closed, controls re-enable and the UI switches to `🔓 UNLOCKED: Minecraft closed — Safe to enable or disable mods.`
+   - **Backend Guard:** `ModFileManager.toggleMod()` and `setAllEnabled()` enforce this safety check at the method level, immediately rejecting modification attempts if Minecraft is active.
+3. **Renaming & State Conventions:**
+   - Standard mod loader disabling standard: `<basename>.jar` $\leftrightarrow$ `<basename>.jar.disabled`.
+   - Modlens self-protection: Disabling `modlens-*.jar` is prevented to preserve diagnostic and profiling capabilities.
+4. **Persistent State History (`mod_state_history`):**
+   - SQLite table tracks `(instance_dir, base_name)` with `file_name`, `is_enabled`, `last_disabled_at_ms`, and `last_enabled_at_ms`.
+   - Preserves historical **Last Disabled** timestamps across re-enabling cycles, desktop restarts, and game sessions.
+
 
 

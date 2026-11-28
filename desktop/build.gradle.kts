@@ -27,3 +27,8 @@ dependencies {
 tasks.test {
     useJUnitPlatform()
 }
+
+tasks.processResources {
+    from(rootProject.file("tools/experiments.py"))
+    from(rootProject.file("tools/server_pack.py"))
+}

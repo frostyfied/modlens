@@ -229,6 +229,30 @@ This document tracks significant technical and architectural choices made for Mo
   - Users can export and share diagnostic reports instantly with one click.
   - Zero performance impact or binary overhead on the Minecraft client/server process.
 
+---
+
+## ADR 014: Safe Mod File Management, Process Locking, and Persistent Disabled Tracking
+
+- **Date:** 2026-11-17
+- **Status:** Accepted
+- **Context:**
+  Users iteratively test different mods to isolate performance bottlenecks and resolve modpack issues. Manually managing files in the filesystem by toggling `.jar` extensions is error-prone. Crucially, on Windows and modern operating systems, modifying or renaming mod JAR files while Minecraft is running can lead to file lock exceptions, game crashes, and file corruption. Furthermore, users need an audit trail showing when each mod was last disabled.
+- **Decision:**
+  - Implement a dedicated Mod Management subsystem within `:desktop` (`com.modlens.desktop.mods`).
+  - Scan for both enabled (`*.jar`) and disabled (`*.jar.disabled`) files, following the industry-standard naming format across Prism Launcher, CurseForge, and MultiMC.
+  - Implement strict process safety checks (`ModFileManager.isMinecraftRunning`):
+    - Verify active WebSocket IPC connection state and OS process PID liveness.
+    - If Minecraft is active, disable all toggle buttons and display a prominent lock badge (`🔒 LOCKED: Minecraft is running (PID ...)`).
+    - Hard-reject modification attempts in backend methods if Minecraft is running.
+  - Persist mod state history and timestamps in SQLite (`mod_state_history` table with `instance_dir`, `base_name`, `is_enabled`, `last_disabled_at_ms`, and `last_enabled_at_ms`).
+  - Maintain persistent "Last Disabled" timestamps across re-enabling cycles.
+  - Prevent self-disabling of the Modlens mod JAR (`modlens-*.jar`) to ensure diagnostic connectivity is preserved.
+  - Auto-discover popular launcher instance directories (Prism Launcher, CurseForge, Modrinth, and `.minecraft`) and remember user directory selections in SQLite `app_settings`.
+- **Consequences:**
+  - Users can enable and disable mods with a single click or double-click from within the desktop app.
+  - Impossible to corrupt mod files while the game is running due to proactive UI locking and backend safety verification.
+  - Full audit trail showing when mods were disabled and modified.
+
 
 
 

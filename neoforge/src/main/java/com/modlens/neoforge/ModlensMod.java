@@ -45,6 +45,7 @@ public class ModlensMod {
     private com.modlens.neoforge.benchmark.BenchmarkRunner benchmarkRunner;
 
     public ModlensMod(IEventBus modEventBus, ModContainer modContainer) {
+        modEventBus.addListener(com.modlens.neoforge.benchmark.ResponseProbe::register);
         String modVersion = modContainer.getModInfo().getVersion().toString();
 
         // 1. Collect installed mod metadata
@@ -58,8 +59,10 @@ public class ModlensMod {
         });
 
         // 2. Initialize startup performance tracker immediately
-        this.startupTracker = new com.modlens.neoforge.startup.StartupTracker(installedMods);
+        this.startupTracker = FMLEnvironment.dist == Dist.CLIENT ? new com.modlens.neoforge.startup.StartupTracker(installedMods) : null;
         if (FMLEnvironment.dist == Dist.CLIENT) {
+            modEventBus.addListener((net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent e) ->
+                    e.register(com.modlens.neoforge.benchmark.ClientBenchmarkEvents.MARK_HITCH));
             NeoForge.EVENT_BUS.register(startupTracker);
             modEventBus.addListener((net.neoforged.fml.event.lifecycle.FMLClientSetupEvent e) -> startupTracker.markClientSetup());
         }
@@ -115,26 +118,39 @@ public class ModlensMod {
 
         // Initialize JFR Profiling controller
         this.jfrController = new com.modlens.neoforge.profiler.JfrController(gameDir, localServer, environmentInfo);
+        this.jfrController.setIndexer(ModlensMod::indexRuntimeMods);
         this.localServer.setJfrController(jfrController);
 
         // Connect startup tracker to local IPC server
-        this.startupTracker.markCommonSetup();
+        if (startupTracker != null) this.startupTracker.markCommonSetup();
         this.localServer.setStartupTracker(startupTracker);
-        this.startupTracker.setLocalServer(localServer);
+        if (startupTracker != null) this.startupTracker.setLocalServer(localServer);
 
         // Initialize Repeatable Benchmark runner
         this.benchmarkRunner = new com.modlens.neoforge.benchmark.BenchmarkRunner(localServer);
         this.localServer.setBenchmarkRunner(benchmarkRunner);
         NeoForge.EVENT_BUS.register(benchmarkRunner);
+        if (FMLEnvironment.dist == Dist.CLIENT) {
+            NeoForge.EVENT_BUS.register(new com.modlens.neoforge.benchmark.ClientBenchmarkEvents(benchmarkRunner, gameDir, jfrController));
+        }
 
         // Ensure clean server shutdown on JVM termination
         Runtime.getRuntime().addShutdownHook(new Thread(this::shutdown, "Modlens-Shutdown-Hook"));
     }
 
-    private void shutdown() {
-        if (benchmarkRunner != null) {
-            benchmarkRunner.cancelBenchmark();
+    private static void indexRuntimeMods(com.modlens.core.profiler.attribution.ModAttributor attributor) {
+        for (var file : net.neoforged.fml.ModList.get().getModFiles()) {
+            java.nio.file.Path path = file.getFile().getFilePath();
+            if (!java.nio.file.Files.isRegularFile(path) || !path.getFileSystem().equals(java.nio.file.FileSystems.getDefault())) continue;
+            String owner = file.getMods().stream().map(mod -> mod.getModId()).sorted()
+                    .collect(java.util.stream.Collectors.joining("+"));
+            try { attributor.indexJar(path, owner); }
+            catch (java.io.IOException e) { LOGGER.warn("Cannot index {}", path, e); }
         }
+    }
+
+    private void shutdown() {
+
         if (jfrController != null) {
             jfrController.shutdown();
         }

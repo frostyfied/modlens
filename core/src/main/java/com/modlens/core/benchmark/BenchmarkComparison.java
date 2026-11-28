@@ -23,11 +23,14 @@ public record BenchmarkComparison(
         List<String> caveats
 ) {
     public enum ComparisonVerdict {
-        SIGNIFICANT_IMPROVEMENT("Significant Improvement", true),
+        MIXED("Mixed result", false),
+        INCOMPATIBLE("Incompatible runs", false),
+        INCONCLUSIVE("Insufficient measurements", false),
+        SIGNIFICANT_IMPROVEMENT("Large improvement", true),
         MODERATE_IMPROVEMENT("Moderate Improvement", true),
-        NEGLIGIBLE_CHANGE("Negligible Difference (Within Normal Variance)", false),
+        NEGLIGIBLE_CHANGE("Below comparison thresholds", false),
         MODERATE_REGRESSION("Performance Regression Detected", false),
-        SIGNIFICANT_REGRESSION("Significant Performance Regression", false);
+        SIGNIFICANT_REGRESSION("Large regression", false);
 
         private final String label;
         private final boolean positive;
@@ -82,9 +85,33 @@ public record BenchmarkComparison(
             caveats.add("Benchmark durations differ significantly: sample volume is asymmetric.");
         }
 
+        if (!Objects.equals(baseline.dimension(), target.dimension())
+                || (baseline.evidence() == null) != (target.evidence() == null)) {
+            caveats.add("Different dimensions or measurement methods.");
+            comparable = false;
+        }
+        if (baseline.evidence() != null && target.evidence() != null) {
+            var a = baseline.evidence();
+            var b = target.evidence();
+            if (!a.settings().equals(b.settings()) || a.config().testDurationSec() != b.config().testDurationSec()
+                    || a.config().warmupDurationSec() != b.config().warmupDurationSec()
+                    || a.config().flightDistanceBlocks() != b.config().flightDistanceBlocks()
+                    || a.config().pregenerateChunks() != b.config().pregenerateChunks()) {
+                caveats.add("Benchmark workload or runtime settings differ.");
+                comparable = false;
+            }
+        }
         ComparisonVerdict verdict;
         // Evaluate primary improvements/regressions (Higher FPS is good, Lower MSPT is good)
-        if (fpsPct >= 12.0 || msptPct <= -15.0) {
+        if (!comparable) {
+            verdict = ComparisonVerdict.INCOMPATIBLE;
+        } else if ((baseline.avgFps() > 0) != (target.avgFps() > 0)
+                || (baseline.avgMspt() > 0) != (target.avgMspt() > 0)
+                || (target.avgFps() <= 0 && target.avgMspt() <= 0)) {
+            verdict = ComparisonVerdict.INCONCLUSIVE;
+        } else if ((fpsPct >= 5 && msptPct >= 6) || (fpsPct <= -5 && msptPct <= -6)) {
+            verdict = ComparisonVerdict.MIXED;
+        } else if (fpsPct >= 12.0 || msptPct <= -15.0) {
             verdict = ComparisonVerdict.SIGNIFICANT_IMPROVEMENT;
         } else if (fpsPct >= 5.0 || msptPct <= -6.0) {
             verdict = ComparisonVerdict.MODERATE_IMPROVEMENT;

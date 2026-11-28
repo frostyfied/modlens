@@ -11,6 +11,18 @@ import static org.junit.jupiter.api.Assertions.*;
 class BenchmarkComparisonTest {
 
     @Test
+    void actualFramesRetainHitchesAndWeightLongFramesByTime() {
+        var intervals = new java.util.ArrayList<>(java.util.Collections.nCopies(99, 10.0));
+        intervals.add(100.0);
+        var measured = FrameStatistics.from(intervals);
+        assertEquals(100000.0 / 1090, measured.avgFps(), 0.001);
+        assertEquals(10, measured.low1());
+        assertEquals(0, measured.low01());
+        assertEquals(1, measured.hitches());
+        assertEquals(10, measured.p50());
+    }
+
+    @Test
     void testPercentileCalculations() {
         List<Double> values = new ArrayList<>();
         for (double i = 1.0; i <= 100.0; i++) {
@@ -57,6 +69,12 @@ class BenchmarkComparisonTest {
         assertEquals(-10.0, comparison.msptDelta(), 0.01);
         assertEquals(BenchmarkComparison.ComparisonVerdict.SIGNIFICANT_IMPROVEMENT, comparison.verdict());
         assertTrue(comparison.caveats().isEmpty());
+        BenchmarkResult conflicting = new BenchmarkResult("mixed", "mixed", target.scenario(),
+                0, target.durationMs(), 600, 2200, 75, 40, 90, 45, 35, 25,
+                49, 40, 77, 81, 95, 500, 400, 0, 40,
+                target.worldSeed(), target.dimension(), target.startCoordinates(), 120, target.installedModIds());
+        assertEquals(BenchmarkComparison.ComparisonVerdict.MIXED, BenchmarkComparison.compare(baseline, conflicting).verdict());
+
     }
 
     @Test

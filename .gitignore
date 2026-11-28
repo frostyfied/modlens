@@ -25,3 +25,6 @@ out/
 Thumbs.db
 
 docs-local
+# Python bytecode
+__pycache__/
+*.pyc

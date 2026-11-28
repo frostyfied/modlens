@@ -13,6 +13,17 @@ import java.util.Map;
  */
 public class ModAttributor {
 
+    private final Map<String, String> classOwners = new HashMap<>();
+
+    public void indexJar(java.nio.file.Path path, String owner) throws java.io.IOException {
+        try (var jar = new java.util.zip.ZipFile(path.toFile())) {
+            jar.stream().map(java.util.zip.ZipEntry::getName)
+                    .filter(name -> name.endsWith(".class") && !name.startsWith("META-INF/"))
+                    .map(name -> name.substring(0, name.length() - 6).replace('/', '.'))
+                    .forEach(name -> classOwners.merge(name, owner, (a, b) -> a.equals(b) ? a : "shared"));
+        }
+    }
+
     private final Map<String, String> packagePrefixToModId = new HashMap<>();
 
     public ModAttributor() {
@@ -59,12 +70,17 @@ public class ModAttributor {
     public String attributeClass(String className) {
         if (className == null || className.isBlank()) return "unknown";
 
+        String exact = classOwners.get(className);
+        if (exact != null) return exact;
+
         // 1. Check exact package prefix matches
         for (Map.Entry<String, String> entry : packagePrefixToModId.entrySet()) {
             if (className.startsWith(entry.getKey())) {
                 return entry.getValue();
             }
         }
+
+        if (!classOwners.isEmpty()) return "unknown";
 
         // 2. Check if any modId appears as a package token (e.g. com.something.modid.SomeClass)
         String lowerClass = className.toLowerCase();
@@ -79,6 +95,6 @@ public class ModAttributor {
     }
 
     public boolean isThirdPartyMod(String modId) {
-        return !"minecraft".equals(modId) && !"neoforge".equals(modId) && !"jvm".equals(modId) && !"unknown".equals(modId);
+        return !"shared".equals(modId) && !"minecraft".equals(modId) && !"neoforge".equals(modId) && !"jvm".equals(modId) && !"unknown".equals(modId);
     }
 }

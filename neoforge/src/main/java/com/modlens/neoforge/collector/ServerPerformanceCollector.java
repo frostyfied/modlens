@@ -39,8 +39,8 @@ public class ServerPerformanceCollector {
         }
 
         tickCounter++;
-        // Sample level-wide metrics once per second (every 20 ticks) to minimize overhead
-        if (tickCounter % 20 == 0) {
+        // Sample level-wide metrics every five seconds (100 ticks) to minimize overhead
+        if (tickCounter % 100 == 0) {
             collectWorldMetrics(event.getServer());
         }
     }
