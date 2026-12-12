@@ -267,26 +267,31 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         rail.add(brand);
 
         addGroup(rail, "Pack");
-        addPage(rail, "Mod library", createModsManagerTab());
-        addPage(rail, "Server pack", new ServerPackPanel(databaseManager, () -> activeModsDirectory));
+        addPage(rail, "Mod library", "View, enable, or disable mods in a Minecraft instance.", createModsManagerTab());
+        addPage(rail, "Server pack", "Review and export the mods needed on a dedicated server.",
+                new ServerPackPanel(databaseManager, () -> activeModsDirectory));
         addGroup(rail, "Measure");
         JPanel live = new JPanel(new BorderLayout(0, 12));
         live.add(createMetricCardsPanel(), BorderLayout.NORTH);
         live.add(createTelemetryTab(), BorderLayout.CENTER);
-        addPage(rail, "Live session", live);
-        addPage(rail, "Benchmarks", createBenchmarkTab());
+        addPage(rail, "Live session", "Watch FPS, server tick time, and memory as you play.", live);
+        addPage(rail, "Benchmarks", "Run and compare repeatable tests with individual frame and tick timings.",
+                createBenchmarkTab());
         experiments = new ExperimentsPanel(result -> {
             databaseManager.saveBenchmarkRun(result.benchmarkId(), result);
             addBenchmarkResult(result, false);
         });
-        addPage(rail, "Experiments", experiments);
+        addPage(rail, "Experiments", "Compare mod changes in isolated copies of a Prism instance.", experiments);
         addGroup(rail, "Inspect");
-        addPage(rail, "Findings", createFindingsTab());
-        addPage(rail, "CPU profiler", createProfilerTab());
-        addPage(rail, "Startup", createStartupTab());
-        addPage(rail, "Host processes", new HostProcessesPanel());
+        addPage(rail, "Findings", "Review performance findings, supporting measurements, and verification steps.",
+                createFindingsTab());
+        addPage(rail, "CPU profiler", "Record Java CPU activity and garbage collection pauses.", createProfilerTab());
+        addPage(rail, "Startup", "See how long each phase of Minecraft startup took.", createStartupTab());
+        addPage(rail, "Host processes", "Inspect CPU and memory usage by processes on this computer.",
+                new HostProcessesPanel());
         addGroup(rail, "Records");
-        addPage(rail, "Run history", createSessionTab());
+        addPage(rail, "Run history", "Browse saved Minecraft sessions and their performance summaries.",
+                createSessionTab());
         rail.add(Box.createVerticalGlue());
         statusBadge = new JLabel("Disconnected");
         statusBadge.setForeground(Color.WHITE);
@@ -333,8 +338,9 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         rail.add(label);
     }
 
-    private void addPage(JPanel rail, String name, JComponent page) {
+    private void addPage(JPanel rail, String name, String tooltip, JComponent page) {
         JButton button = new JButton(name);
+        button.setToolTipText(tooltip);
         button.setHorizontalAlignment(SwingConstants.LEFT);
         button.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
         button.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -2452,7 +2458,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
                 chooser.setFileSelectionMode(JFileChooser.FILES_AND_DIRECTORIES);
                 if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION) {
                     java.io.File selected = chooser.getSelectedFile();
-                    Optional<InstanceDiscovery.DiscoveredSession> manualOpt = InstanceDiscovery.readSessionFile(selected.toPath());
+                    Optional<InstanceDiscovery.DiscoveredSession> manualOpt = InstanceDiscovery.readActiveSession(selected.toPath());
                     if (manualOpt.isPresent()) {
                         this.currentSession = manualOpt.get();
                         connectButton.setEnabled(true);
@@ -2463,7 +2469,8 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
                         connectToSession(currentSession);
                     } else {
                         JOptionPane.showMessageDialog(this,
-                                "Could not find a valid modlens-session.json in:\n" + selected.getAbsolutePath(),
+                                "No running Modlens session found in:\n" + selected.getAbsolutePath()
+                                        + "\nStart Minecraft with Modlens loaded and try again.",
                                 "Discovery Failed", JOptionPane.ERROR_MESSAGE);
                     }
                 }

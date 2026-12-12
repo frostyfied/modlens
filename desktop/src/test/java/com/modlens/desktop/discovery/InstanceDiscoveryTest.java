@@ -60,4 +60,31 @@ class InstanceDiscoveryTest {
             assertNotNull(instances);
         });
     }
+
+    @Test
+    void findsPortableScoopPrismFromItsShimsWithoutScoopEnvironment(@TempDir Path tempDir) throws IOException {
+        Path prism = Files.createDirectories(tempDir.resolve("apps/prismlauncher/current"));
+        Path shims = Files.createDirectories(tempDir.resolve("shims"));
+        assertTrue(InstanceDiscovery.prismInstanceRoots(null, null, null, null, shims.toString())
+                .contains(prism.resolve("instances")));
+
+        Files.writeString(prism.resolve("prismlauncher.cfg"), "InstanceDir=custom-instances\n");
+        assertTrue(InstanceDiscovery.prismInstanceRoots(null, null, null, null, shims.toString())
+                .contains(prism.resolve("custom-instances")));
+    }
+
+    @Test
+    void acceptsAnInstanceFolderAndRejectsAReusedPid(@TempDir Path instance) throws IOException {
+        Path gameDir = Files.createDirectory(instance.resolve("minecraft"));
+        Path file = gameDir.resolve("modlens-session.json");
+        long pid = ProcessHandle.current().pid();
+        String json = """
+                {"sessionId":"test", "authToken":"test", "port":49152, "pid":%d, "startedAtEpochMs":%d}
+                """;
+        Files.writeString(file, json.formatted(pid, System.currentTimeMillis()));
+        assertEquals(gameDir, InstanceDiscovery.readActiveSession(instance).orElseThrow().getGameDirectory());
+
+        Files.writeString(file, json.formatted(pid, 1));
+        assertTrue(InstanceDiscovery.readActiveSession(instance).isEmpty());
+    }
 }

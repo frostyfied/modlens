@@ -9,8 +9,10 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Discovers active Minecraft game instances by searching for session discovery files across
@@ -82,7 +84,7 @@ public final class InstanceDiscovery {
                 Paths.get("../neoforge/run/modlens-session.json")
         );
         for (Path p : directPaths) {
-            readSessionFile(p).ifPresent(found::add);
+            readActiveSession(p).ifPresent(found::add);
         }
 
         // 2. Scan standard launcher directories
@@ -98,15 +100,13 @@ public final class InstanceDiscovery {
     }
 
     private static void scanLauncherDirectories(List<DiscoveredSession> accumulator) {
-        List<Path> instanceRoots = new ArrayList<>();
-
         String appData = System.getenv("APPDATA");
         String userProfile = System.getProperty("user.home");
+        List<Path> instanceRoots = new ArrayList<>(prismInstanceRoots(appData, userProfile, System.getenv("SCOOP"),
+                System.getenv("SCOOP_GLOBAL"), System.getenv("PATH")));
 
         // Windows Paths
         if (appData != null) {
-            // Prism Launcher
-            instanceRoots.add(Paths.get(appData, "PrismLauncher", "instances"));
             // Standard .minecraft
             checkSessionInDir(Paths.get(appData, ".minecraft"), accumulator);
             // Modrinth App
@@ -116,9 +116,6 @@ public final class InstanceDiscovery {
         if (userProfile != null) {
             // CurseForge
             instanceRoots.add(Paths.get(userProfile, "curseforge", "minecraft", "Instances"));
-            // Linux / macOS Prism
-            instanceRoots.add(Paths.get(userProfile, ".local", "share", "PrismLauncher", "instances"));
-            instanceRoots.add(Paths.get(userProfile, "Library", "Application Support", "PrismLauncher", "instances"));
             checkSessionInDir(Paths.get(userProfile, ".minecraft"), accumulator);
         }
 
@@ -129,6 +126,7 @@ public final class InstanceDiscovery {
                     stream.filter(Files::isDirectory).forEach(instDir -> {
                         // In Prism, the gameDir is usually <instance>/minecraft
                         checkSessionInDir(instDir.resolve("minecraft"), accumulator);
+                        checkSessionInDir(instDir.resolve(".minecraft"), accumulator);
                         // Some launchers use the instance dir directly
                         checkSessionInDir(instDir, accumulator);
                     });
@@ -138,8 +136,26 @@ public final class InstanceDiscovery {
     }
 
     private static void checkSessionInDir(Path dir, List<DiscoveredSession> accumulator) {
-        Path sessionFile = dir.resolve("modlens-session.json");
-        readSessionFile(sessionFile).ifPresent(accumulator::add);
+        readActiveSession(dir.resolve("modlens-session.json")).ifPresent(accumulator::add);
+    }
+
+    /** Reads an active session from a session file, game directory, or launcher instance directory. */
+    public static Optional<DiscoveredSession> readActiveSession(Path path) {
+        if (path == null) return Optional.empty();
+        Optional<DiscoveredSession> session = readSessionFile(path).filter(InstanceDiscovery::isActive);
+        if (session.isPresent() || !Files.isDirectory(path)) return session;
+        return readSessionFile(path.resolve("minecraft")).filter(InstanceDiscovery::isActive)
+                .or(() -> readSessionFile(path.resolve(".minecraft")).filter(InstanceDiscovery::isActive));
+    }
+
+    private static boolean isActive(DiscoveredSession session) {
+        if (session.pid() <= 0) return false;
+        return ProcessHandle.of(session.pid())
+                .filter(ProcessHandle::isAlive)
+                .filter(process -> process.info().startInstant()
+                        .map(start -> start.toEpochMilli() <= session.startedAtEpochMs())
+                        .orElse(true))
+                .isPresent();
     }
 
     /**
@@ -193,15 +209,8 @@ public final class InstanceDiscovery {
         String userProfile = System.getProperty("user.home");
 
         // 2. Prism Launcher instances
-        List<Path> prismRoots = new ArrayList<>();
-        if (appData != null) {
-            prismRoots.add(Paths.get(appData, "PrismLauncher", "instances"));
-        }
-        if (userProfile != null) {
-            prismRoots.add(Paths.get(userProfile, ".local", "share", "PrismLauncher", "instances"));
-            prismRoots.add(Paths.get(userProfile, "Library", "Application Support", "PrismLauncher", "instances"));
-        }
-        for (Path prismRoot : prismRoots) {
+        for (Path prismRoot : prismInstanceRoots(appData, userProfile, System.getenv("SCOOP"),
+                System.getenv("SCOOP_GLOBAL"), System.getenv("PATH"))) {
             scanInstanceSubdirs(prismRoot, "Prism Launcher", results, seen);
         }
 
@@ -237,26 +246,67 @@ public final class InstanceDiscovery {
         return results;
     }
 
+    static Set<Path> prismInstanceRoots(String appData, String userHome, String scoop, String scoopGlobal, String path) {
+        Set<Path> dataDirs = new LinkedHashSet<>();
+        if (appData != null) dataDirs.add(Path.of(appData, "PrismLauncher"));
+        if (userHome != null) {
+            dataDirs.add(Path.of(userHome, ".local", "share", "PrismLauncher"));
+            dataDirs.add(Path.of(userHome, "Library", "Application Support", "PrismLauncher"));
+        }
+
+        Set<Path> scoopRoots = new LinkedHashSet<>();
+        if (userHome != null) scoopRoots.add(Path.of(userHome, "scoop"));
+        if (scoop != null && !scoop.isBlank()) scoopRoots.add(Path.of(scoop));
+        if (scoopGlobal != null && !scoopGlobal.isBlank()) scoopRoots.add(Path.of(scoopGlobal));
+        if (path != null) {
+            for (String entry : path.split(File.pathSeparator)) {
+                try {
+                    Path dir = Path.of(entry.strip().replace("\"", ""));
+                    if (dir.getParent() != null && dir.getFileName().toString().equalsIgnoreCase("shims")) {
+                        scoopRoots.add(dir.getParent());
+                    }
+                } catch (java.nio.file.InvalidPathException ignored) {
+                    // An invalid PATH entry cannot contain a launcher.
+                }
+            }
+        }
+        for (Path root : scoopRoots) {
+            dataDirs.add(root.resolve("apps/prismlauncher/current"));
+        }
+
+        Set<Path> instanceRoots = new LinkedHashSet<>();
+        for (Path dir : dataDirs) {
+            instanceRoots.add(prismInstanceDirectory(dir).toAbsolutePath().normalize());
+        }
+        return instanceRoots;
+    }
+
+    private static Path prismInstanceDirectory(Path dataDir) {
+        Path config = dataDir.resolve("prismlauncher.cfg");
+        if (Files.isRegularFile(config)) {
+            try (var lines = Files.lines(config)) {
+                return lines.map(String::strip).filter(line -> line.startsWith("InstanceDir="))
+                        .map(line -> line.substring("InstanceDir=".length()).strip())
+                        .filter(value -> !value.isEmpty()).findFirst().map(dataDir::resolve)
+                        .orElse(dataDir.resolve("instances"));
+            } catch (IOException | java.io.UncheckedIOException | java.nio.file.InvalidPathException ignored) {
+                // Fall back to the default if Prism's configured path cannot be read.
+            }
+        }
+        return dataDir.resolve("instances");
+    }
+
     private static void scanInstanceSubdirs(Path root, String launcherName, List<DiscoveredInstance> accumulator, java.util.Set<Path> seen) {
         if (!Files.isDirectory(root)) return;
         try (var stream = Files.list(root)) {
             stream.filter(Files::isDirectory).forEach(instDir -> {
                 String instName = instDir.getFileName().toString();
-                // Check <instDir>/minecraft/mods (Prism standard)
-                Path prismMods = instDir.resolve("minecraft").resolve("mods");
-                if (Files.isDirectory(prismMods)) {
-                    Path abs = prismMods.toAbsolutePath().normalize();
-                    if (seen.add(abs)) {
+                for (String subdir : List.of("minecraft/mods", ".minecraft/mods", "mods")) {
+                    Path abs = instDir.resolve(subdir).toAbsolutePath().normalize();
+                    if (Files.isDirectory(abs)) {
+                        if (!seen.add(abs)) return;
                         accumulator.add(new DiscoveredInstance(instName, abs, launcherName));
                         return;
-                    }
-                }
-                // Check direct <instDir>/mods
-                Path directMods = instDir.resolve("mods");
-                if (Files.isDirectory(directMods)) {
-                    Path abs = directMods.toAbsolutePath().normalize();
-                    if (seen.add(abs)) {
-                        accumulator.add(new DiscoveredInstance(instName, abs, launcherName));
                     }
                 }
             });
