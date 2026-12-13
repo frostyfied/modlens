@@ -27,9 +27,9 @@ public record BenchmarkComparison(
         INCOMPATIBLE("Incompatible runs", false),
         INCONCLUSIVE("Insufficient measurements", false),
         SIGNIFICANT_IMPROVEMENT("Large improvement", true),
-        MODERATE_IMPROVEMENT("Moderate Improvement", true),
+        MODERATE_IMPROVEMENT("Moderate improvement", true),
         NEGLIGIBLE_CHANGE("Below comparison thresholds", false),
-        MODERATE_REGRESSION("Performance Regression Detected", false),
+        MODERATE_REGRESSION("Moderate regression", false),
         SIGNIFICANT_REGRESSION("Large regression", false);
 
         private final String label;

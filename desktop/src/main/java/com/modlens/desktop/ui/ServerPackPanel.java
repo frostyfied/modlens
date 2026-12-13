@@ -51,27 +51,25 @@ final class ServerPackPanel extends JPanel {
     private final JTextArea details = new JTextArea(4, 50);
 
     ServerPackPanel(DatabaseManager db, Supplier<Path> selected) {
-        super(new BorderLayout(6, 6));
+        super(new BorderLayout(Ui.px(6), Ui.px(8)));
         this.db = db;
         this.selected = selected;
-        JPanel header = new JPanel(new BorderLayout());
-        JPanel sourceActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-        sourceName.setFont(sourceName.getFont().deriveFont(Font.BOLD));
-        sourceActions.add(sourceName);
+        setOpaque(false);
+        JPanel header = Ui.transparent(new BorderLayout(Ui.px(Ui.GAP), 0));
+        Ui.style(sourceName, "h4");
+        sourceName.setText("No pack scanned yet");
+        settings.setText("Choose source…");
         settings.addActionListener(e -> configureSource());
-        sourceActions.add(settings);
-        sourceActions.add(scan);
-        header.add(sourceActions, BorderLayout.WEST);
-        export.setText("Review export");
-        export.setBackground(Color.decode("#315E43"));
-        export.setForeground(Color.WHITE);
-        header.add(export, BorderLayout.EAST);
+        header.add(Ui.row(Ui.muted("Client pack"), sourceName, settings, scan), BorderLayout.CENTER);
+        export.setText("Export server mods…");
+        Ui.primary(export);
+        header.add(Ui.row(export), BorderLayout.EAST);
         add(header, BorderLayout.NORTH);
 
-        JPanel list = new JPanel(new BorderLayout());
-        JPanel toolbar = new JPanel(new BorderLayout(8, 0));
-        toolbar.setBorder(BorderFactory.createEmptyBorder(8, 4, 8, 4));
-        JPanel filterRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        JPanel list = Ui.transparent(new BorderLayout());
+        JPanel toolbar = Ui.transparent(new BorderLayout(Ui.px(Ui.GAP), 0));
+        toolbar.setBorder(Ui.padding(0, 0, 6, 0));
+        JPanel filterRow = Ui.row();
         for (String name : List.of("All mods", "Included", "Excluded", "Needs review")) {
             JToggleButton button = new JToggleButton(name);
             button.setActionCommand(name);
@@ -80,25 +78,26 @@ final class ServerPackPanel extends JPanel {
             button.addActionListener(e -> refreshFilter());
             filterRow.add(button);
         }
-        toolbar.add(filterRow, BorderLayout.NORTH);
-        search.putClientProperty("JTextField.placeholderText", "Find a mod…");
-        search.getAccessibleContext().setAccessibleName("Find a mod");
-        toolbar.add(search, BorderLayout.CENTER);
+        search.putClientProperty(com.formdev.flatlaf.FlatClientProperties.PLACEHOLDER_TEXT, "Search mods or files");
+        search.putClientProperty(com.formdev.flatlaf.FlatClientProperties.TEXT_FIELD_SHOW_CLEAR_BUTTON, true);
+        search.getAccessibleContext().setAccessibleName("Search mods or files");
+        filterRow.add(search);
+        toolbar.add(filterRow, BorderLayout.CENTER);
         toolbar.add(summary, BorderLayout.EAST);
+        summary.setForeground(Ui.MUTED);
         list.add(toolbar, BorderLayout.NORTH);
         table.setRowSorter(sorter);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setRowHeight(35);
-        table.setForeground(Color.BLACK);
-        table.setSelectionForeground(Color.BLACK);
-        table.setSelectionBackground(Color.decode("#E3ECDF"));
+        table.setFillsViewportHeight(true);
+        table.setShowVerticalLines(false);
+        table.getTableHeader().setReorderingAllowed(false);
+        table.getAccessibleContext().setAccessibleName("Mods in the client pack");
         for (int i = 0; i < 5; i++) table.removeColumn(table.getColumnModel().getColumn(0));
-        table.getColumnModel().getColumn(0).setPreferredWidth(230);
+        table.getColumnModel().getColumn(0).setPreferredWidth(Ui.px(230));
         table.getColumnModel().getColumn(0).setCellRenderer(new javax.swing.table.DefaultTableCellRenderer() {
             @Override public Component getTableCellRendererComponent(JTable grid, Object value, boolean active,
                     boolean focused, int row, int col) {
                 super.getTableCellRendererComponent(grid, value, active, focused, row, col);
-                setForeground(Color.BLACK);
                 setFont(grid.getFont().deriveFont(Font.BOLD));
                 return this;
             }
@@ -107,47 +106,58 @@ final class ServerPackPanel extends JPanel {
             @Override public Component getTableCellRendererComponent(JTable grid, Object value, boolean active,
                     boolean focused, int row, int col) {
                 super.getTableCellRendererComponent(grid, value, active, focused, row, col);
-                setForeground(switch (String.valueOf(value)) {
-                    case "Include" -> new Color(43, 92, 59);
-                    case "Exclude" -> new Color(145, 62, 48);
-                    default -> Color.DARK_GRAY;
+                String text = String.valueOf(value);
+                // The word carries the meaning; the colour and shape only repeat it.
+                setIcon(switch (text) {
+                    case "Include" -> Icons.status(Ui.Status.GOOD);
+                    case "Exclude" -> Icons.status(Ui.Status.BAD);
+                    default -> null;
+                });
+                if (!active) setForeground(switch (text) {
+                    case "Include" -> Ui.SUCCESS;
+                    case "Exclude" -> Ui.DANGER;
+                    default -> Ui.MUTED;
                 });
                 return this;
             }
         });
-        list.add(new JScrollPane(table), BorderLayout.CENTER);
-        JPanel inspector = new JPanel(new BorderLayout(0, 12));
-        inspector.setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
-        inspector.setBackground(Color.decode("#F0F3ED"));
-        JPanel metadata = new JPanel(new GridLayout(0, 1, 0, 4));
-        metadata.setOpaque(false);
-        metadata.add(new JLabel("Selected mod"));
-        modName.setForeground(Color.BLACK);
-        modName.setFont(modName.getFont().deriveFont(Font.BOLD, 20f));
+        list.add(Ui.scroll(table), BorderLayout.CENTER);
+        Ui.Card inspector = Ui.card(new BorderLayout(0, Ui.px(12)));
+        inspector.tint(Ui.SURFACE_ALT, Ui.BORDER);
+        JPanel metadata = Ui.transparent(new GridLayout(0, 1, 0, Ui.px(4)));
+        metadata.add(Ui.style(Ui.muted("Selected mod"), "small"));
+        Ui.style(modName, "h3");
         metadata.add(modName);
-        metadata.add(new JLabel("Server decision"));
+        metadata.add(Ui.fieldLabel("Server decision", decision));
         metadata.add(decision);
         inspector.add(metadata, BorderLayout.NORTH);
         details.setEditable(false);
         details.setLineWrap(true);
         details.setWrapStyleWord(true);
-        details.setBackground(inspector.getBackground());
+        details.setOpaque(false);
+        details.getAccessibleContext().setAccessibleName("Details for the selected mod");
         var evidence = new JScrollPane(details);
         evidence.setBorder(null);
+        evidence.setOpaque(false);
+        evidence.getViewport().setOpaque(false);
         inspector.add(evidence, BorderLayout.CENTER);
-        inspector.setMinimumSize(new Dimension(200, 130));
-        var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, list, inspector);
+        inspector.setMinimumSize(new Dimension(Ui.px(220), Ui.px(130)));
+        JPanel inspectorWrap = Ui.transparent(new BorderLayout());
+        inspectorWrap.setBorder(Ui.padding(0, 10, 0, 0));
+        inspectorWrap.add(inspector);
+        var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, list, inspectorWrap);
         split.setResizeWeight(.72);
-        split.setDividerLocation(560);
+        split.setDividerLocation(Ui.px(560));
+        split.setBorder(null);
+        split.setOpaque(false);
         add(split, BorderLayout.CENTER);
-        var footer = new JPanel(new BorderLayout());
+        var footer = Ui.transparent(new BorderLayout(Ui.px(Ui.GAP), 0));
         footer.add(status, BorderLayout.CENTER);
-        var actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
-        copy.setText("Copy list");
-        save.setText("Save report");
-        validate.setText("Test export");
-        for (var button : List.of(copy, save, validate)) actions.add(button);
-        footer.add(actions, BorderLayout.EAST);
+        status.setForeground(Ui.MUTED);
+        copy.setText("Copy exclusion list");
+        save.setText("Save review…");
+        validate.setText("Test export on a server…");
+        footer.add(Ui.row(copy, save, validate), BorderLayout.EAST);
         add(footer, BorderLayout.SOUTH);
         search.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
             public void changedUpdate(javax.swing.event.DocumentEvent e) { refreshFilter(); }
@@ -427,6 +437,7 @@ final class ServerPackPanel extends JPanel {
                      java.util.function.Consumer<JsonObject> success) {
         status.setText(message);
         setBusy(true);
+        String python = SettingsDialog.python(db);
         new SwingWorker<JsonObject, Void>() {
             @Override protected JsonObject doInBackground() throws Exception {
                 var dir = Files.createTempDirectory("modlens-server-pack-");
@@ -442,7 +453,7 @@ final class ServerPackPanel extends JPanel {
                         Files.writeString(dir.resolve("choices.json"), choices.toString());
                         args.addAll(List.of("--expected", dir.resolve("expected.json").toString(), "--decisions", dir.resolve("choices.json").toString()));
                     }
-                    var cmd = new ArrayList<>(List.of("python", "-B", "-X", "utf8", dir.resolve("server_pack.py").toString()));
+                    var cmd = new ArrayList<>(List.of(python, "-B", "-X", "utf8", dir.resolve("server_pack.py").toString()));
                     cmd.addAll(args);
                     var process = new ProcessBuilder(cmd).redirectErrorStream(true).start();
                     String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -457,8 +468,11 @@ final class ServerPackPanel extends JPanel {
             @Override protected void done() {
                 try { success.accept(get()); }
                 catch (Exception e) {
-                    status.setText("Operation failed. See details below.");
-                    details.setText(e.getCause() == null ? e.toString() : e.getCause().getMessage());
+                    String friendly = SettingsDialog.missingProgram(e, python, "Python 3.11 or newer");
+                    status.setText(friendly != null ? friendly : "That did not work. The details are on the right.");
+                    details.setText(friendly != null
+                            ? friendly + "\n\nServer pack tools run as a Python script bundled with Modlens."
+                            : e.getCause() == null ? e.toString() : e.getCause().getMessage());
                 } finally { setBusy(false); }
             }
         }.execute();
