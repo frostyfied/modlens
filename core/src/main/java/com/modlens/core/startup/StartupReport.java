@@ -35,6 +35,7 @@ public record StartupReport(
     public Optional<ModStartupContribution> getSlowestMod() {
         for (ModStartupContribution mod : modContributions) {
             if (!"minecraft".equalsIgnoreCase(mod.modId()) &&
+                !"forge".equalsIgnoreCase(mod.modId()) &&
                 !"neoforge".equalsIgnoreCase(mod.modId()) &&
                 !"jvm".equalsIgnoreCase(mod.modId()) &&
                 !"other".equalsIgnoreCase(mod.modId())) {

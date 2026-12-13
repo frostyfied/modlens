@@ -35,7 +35,9 @@ public class ModAttributor {
         packagePrefixToModId.put("net.minecraft.", "minecraft");
         packagePrefixToModId.put("com.mojang.", "minecraft");
         packagePrefixToModId.put("net.neoforged.", "neoforge");
-        packagePrefixToModId.put("cpw.mods.", "neoforge");
+        packagePrefixToModId.put("net.minecraftforge.", "forge");
+        boolean forge = installedMods != null && installedMods.stream().anyMatch(mod -> mod.modId().equals("forge"));
+        packagePrefixToModId.put("cpw.mods.", forge ? "forge" : "neoforge");
         packagePrefixToModId.put("java.", "jvm");
         packagePrefixToModId.put("jdk.", "jvm");
         packagePrefixToModId.put("sun.", "jvm");
@@ -50,7 +52,7 @@ public class ModAttributor {
 
     public void registerMod(ModInfo mod) {
         String modId = mod.modId();
-        if ("minecraft".equals(modId) || "neoforge".equals(modId)) return;
+        if ("minecraft".equals(modId) || "neoforge".equals(modId) || "forge".equals(modId)) return;
 
         // Common package pattern: mod id appearing in package name
         String normalizedId = modId.toLowerCase().replaceAll("[^a-z0-9]", "");
@@ -95,6 +97,6 @@ public class ModAttributor {
     }
 
     public boolean isThirdPartyMod(String modId) {
-        return !"shared".equals(modId) && !"minecraft".equals(modId) && !"neoforge".equals(modId) && !"jvm".equals(modId) && !"unknown".equals(modId);
+        return !"shared".equals(modId) && !"minecraft".equals(modId) && !"forge".equals(modId) && !"neoforge".equals(modId) && !"jvm".equals(modId) && !"unknown".equals(modId);
     }
 }

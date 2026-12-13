@@ -18,3 +18,4 @@ rootProject.name = "modlens"
 include(":core")
 include(":neoforge")
 include(":desktop")
+include(":forge")

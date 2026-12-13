@@ -52,7 +52,7 @@ public class ModHotspotDominanceRule implements DiagnosticRule {
 
         for (Map.Entry<String, Double> entry : report.modPercentages().entrySet()) {
             String modId = entry.getKey();
-            if ("minecraft".equalsIgnoreCase(modId) || "neoforge".equalsIgnoreCase(modId) || "jvm".equalsIgnoreCase(modId) || "other".equalsIgnoreCase(modId)) {
+            if ("minecraft".equalsIgnoreCase(modId) || "forge".equalsIgnoreCase(modId) || "neoforge".equalsIgnoreCase(modId) || "jvm".equalsIgnoreCase(modId) || "other".equalsIgnoreCase(modId)) {
                 continue;
             }
 

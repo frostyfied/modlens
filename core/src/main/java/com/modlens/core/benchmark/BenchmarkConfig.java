@@ -26,8 +26,8 @@ public record BenchmarkConfig(
         }
         Objects.requireNonNull(scenario, "scenario");
         testName = testName == null || testName.isBlank() ? scenario.getDisplayName() : testName;
-        warmupDurationSec = Math.clamp(warmupDurationSec, 0, 600);
-        testDurationSec = Math.clamp(testDurationSec, 5, 600);
+        warmupDurationSec = Math.max(0, Math.min(warmupDurationSec, 600));
+        testDurationSec = Math.max(5, Math.min(testDurationSec, 600));
         if (!Double.isFinite(flightDistanceBlocks) || flightDistanceBlocks <= 0) {
             flightDistanceBlocks = 300.0;
         }

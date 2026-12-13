@@ -18,7 +18,7 @@ public record FrameStatistics(double avgFps, double minFps, double maxFps, doubl
 
     private static double low(List<Double> sorted, int denominator) {
         if (sorted.size() < denominator) return 0;
-        int count = Math.ceilDiv(sorted.size(), denominator);
+        int count = (int) ((sorted.size() + (long) denominator - 1) / denominator);
         return fps(sorted.subList(sorted.size() - count, sorted.size()).stream()
                 .mapToDouble(Double::doubleValue).average().orElseThrow());
     }

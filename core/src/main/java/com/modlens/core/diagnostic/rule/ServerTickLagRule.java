@@ -83,7 +83,7 @@ public class ServerTickLagRule implements DiagnosticRule {
             // Check top mod breakdown
             for (Map.Entry<String, Double> entry : report.modPercentages().entrySet()) {
                 String modId = entry.getKey();
-                if ("minecraft".equalsIgnoreCase(modId) || "neoforge".equalsIgnoreCase(modId) || "jvm".equalsIgnoreCase(modId) || "other".equalsIgnoreCase(modId)) {
+                if ("minecraft".equalsIgnoreCase(modId) || "forge".equalsIgnoreCase(modId) || "neoforge".equalsIgnoreCase(modId) || "jvm".equalsIgnoreCase(modId) || "other".equalsIgnoreCase(modId)) {
                     continue; // Skip vanilla/loader for specific mod attribution
                 }
                 double pct = entry.getValue();

@@ -65,6 +65,23 @@ class ExperimentTests(unittest.TestCase):
         del info["mods"]["lib.jar"]
         self.assertTrue(any("consumer requires lib" in issue for issue in lab.preflight(info, "SERVER")))
 
+    def test_forge_descriptor_and_optional_dependency(self):
+        with zipfile.ZipFile(self.game / "mods" / "forgeconsumer.jar", "w") as jar:
+            jar.writestr("META-INF/mods.toml", """
+                [[mods]]
+                modId = "forgeconsumer"
+                version = "1"
+                [[dependencies.forgeconsumer]]
+                modId = "forge"
+                mandatory = true
+                [[dependencies.forgeconsumer]]
+                modId = "absent"
+                mandatory = false
+            """)
+        snapshot = lab.inventory(self.game)
+        self.assertEqual(["forgeconsumer"], snapshot["mods"]["forgeconsumer.jar"]["ids"])
+        self.assertEqual([], lab.preflight(snapshot, "SERVER"))
+
     def test_numeric_version_boundaries(self):
         self.assertTrue(lab.numeric_range("2.0", "[1,2.0]"))
         self.assertFalse(lab.numeric_range("2.0", "[1,2)"))

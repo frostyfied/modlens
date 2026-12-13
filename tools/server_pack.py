@@ -1,4 +1,4 @@
-"""Build a dedicated-server mods folder from a local NeoForge pack (Python 3.11+)."""
+"""Build a dedicated-server mods folder from a local Forge or NeoForge pack (Python 3.11+)."""
 import argparse
 import hashlib
 import json
@@ -122,8 +122,9 @@ def scan(source, manifest=None, online=False, cache=None):
             with zipfile.ZipFile(path) as jar:
                 meta = mod_metadata(jar, include_nested_dependencies=True)
                 row.update(mods=meta["versions"], nested=meta["nested"], dependencies=meta["dependencies"])
-                if "META-INF/neoforge.mods.toml" in jar.namelist():
-                    spec = tomllib.loads(jar.read("META-INF/neoforge.mods.toml").decode())
+                descriptor = next((name for name in ("META-INF/neoforge.mods.toml", "META-INF/mods.toml") if name in jar.namelist()), None)
+                if descriptor:
+                    spec = tomllib.loads(jar.read(descriptor).decode())
                     row["name"] = ", ".join(m.get("displayName", m["modId"]) for m in spec.get("mods", []))
                 elif "fabric.mod.json" in jar.namelist():
                     row["notes"].append("Fabric descriptor only; check loader compatibility.")
@@ -174,7 +175,7 @@ def resolve(report, decisions):
         for owner, dependencies in row["dependencies"].items():
             for dep in dependencies:
                 mod = dep["modId"]
-                if dep.get("side", "BOTH").upper() == "CLIENT" or mod in ("java", "minecraft", "neoforge"):
+                if dep.get("side", "BOTH").upper() == "CLIENT" or mod in ("java", "minecraft", "neoforge", "forge"):
                     continue
                 providers = included.get(mod, [])
                 checks = [numeric_range(v, dep.get("versionRange")) for _, v in providers]

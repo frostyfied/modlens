@@ -80,6 +80,8 @@ public final class InstanceDiscovery {
         List<Path> directPaths = List.of(
                 Paths.get("modlens-session.json"),
                 Paths.get("run/modlens-session.json"),
+                Paths.get("forge/run/modlens-session.json"),
+                Paths.get("../forge/run/modlens-session.json"),
                 Paths.get("neoforge/run/modlens-session.json"),
                 Paths.get("../neoforge/run/modlens-session.json")
         );
@@ -193,6 +195,8 @@ public final class InstanceDiscovery {
         // 1. Workspace run folders
         List<Path> devMods = List.of(
                 Paths.get("run/mods"),
+                Paths.get("forge/run/mods"),
+                Paths.get("../forge/run/mods"),
                 Paths.get("neoforge/run/mods"),
                 Paths.get("../neoforge/run/mods")
         );

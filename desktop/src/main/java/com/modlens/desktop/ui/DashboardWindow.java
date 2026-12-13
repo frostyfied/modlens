@@ -2443,7 +2443,7 @@ public class DashboardWindow extends JFrame implements ModlensClientListener {
         } else if (promptIfNotFound) {
             int choice = JOptionPane.showOptionDialog(this,
                     "No active Modlens Minecraft session was found automatically.\n" +
-                            "Ensure Minecraft 1.21.1 is running with the Modlens mod loaded.\n\n" +
+                            "Ensure Minecraft is running with the Modlens mod loaded.\n\n" +
                             "Would you like to manually browse for your instance folder or modlens-session.json?",
                     "Instance Discovery",
                     JOptionPane.YES_NO_OPTION,

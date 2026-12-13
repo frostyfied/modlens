@@ -87,3 +87,4 @@ tasks.processResources {
 tasks.test {
     useJUnitPlatform()
 }
+sourceSets.main { java.srcDir("../shared/src/main/java") }

@@ -24,6 +24,6 @@ public record HandshakePayload(
     }
 
     public static HandshakePayload forServerAck(String token, EnvironmentInfo environmentInfo) {
-        return new HandshakePayload(token, "Modlens-NeoForge", environmentInfo);
+        return new HandshakePayload(token, "Modlens-" + environmentInfo.loaderName(), environmentInfo);
     }
 }

@@ -1,4 +1,4 @@
-"""Local experiments for NeoForge 1.21.1 Prism instances. Python 3.11+."""
+"""Local experiments for Forge and NeoForge Prism instances. Python 3.11+."""
 import argparse
 import hashlib
 import io
@@ -46,8 +46,12 @@ def digest(path):
 
 def mod_metadata(jar, include_nested_dependencies=False):
     names = set(jar.namelist())
-    path = "META-INF/neoforge.mods.toml"
+    path = "META-INF/neoforge.mods.toml" if "META-INF/neoforge.mods.toml" in names else "META-INF/mods.toml"
     meta = tomllib.loads(jar.read(path).decode()) if path in names else {}
+    if path == "META-INF/mods.toml":
+        for deps in meta.get("dependencies", {}).values():
+            for dep in deps:
+                dep.setdefault("type", "required" if dep.get("mandatory", True) else "optional")
     manifest = jar.read("META-INF/MANIFEST.MF").decode(errors="replace") if "META-INF/MANIFEST.MF" in names else ""
     version = re.search(r"(?im)^Implementation-Version: (.+)$", manifest)
     versions = {}
@@ -126,7 +130,7 @@ def preflight(snapshot, side):
                 target = dep["modId"]
                 if dep.get("side", "BOTH").upper() not in ("BOTH", side):
                     continue
-                if target in ("minecraft", "neoforge", "java"):
+                if target in ("minecraft", "neoforge", "forge", "java"):
                     continue
                 kind = dep.get("type", "required")
                 matches = numeric_range(versions.get(target), dep.get("versionRange"))
@@ -519,7 +523,7 @@ def server_smoke(args):
     if source == out or source in out.parents or (source / "modlens-session.json").exists():
         raise ValueError("Use a closed dedicated server and an output folder outside it")
     if not (source / "eula.txt").is_file() or "eula=true" not in (source / "eula.txt").read_text().splitlines():
-        raise ValueError("Use an already configured NeoForge server fixture")
+        raise ValueError("Use an already configured Forge or NeoForge server fixture")
     if any(p.is_symlink() or getattr(p.stat(follow_symlinks=False), "st_file_attributes", 0) & 1024
            for p in source.rglob("*")):
         raise ValueError("Dedicated fixture contains a linked path")
@@ -536,8 +540,9 @@ def server_smoke(args):
         shutil.copytree(exported_mods, trial_dir / "mods")
     argname = "win_args.txt" if os.name == "nt" else "unix_args.txt"
     argfiles = list(trial_dir.glob("libraries/net/neoforged/neoforge/*/" + argname))
+    argfiles.extend(trial_dir.glob("libraries/net/minecraftforge/forge/*/" + argname))
     if len(argfiles) != 1:
-        raise ValueError("Expected a single installed NeoForge server version")
+        raise ValueError("Expected a single installed Forge or NeoForge server version")
     properties = trial_dir / "server.properties"
     with socket.socket() as port_check:
         port_check.bind(("127.0.0.1", 0))

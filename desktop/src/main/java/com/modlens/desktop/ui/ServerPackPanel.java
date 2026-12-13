@@ -395,7 +395,7 @@ final class ServerPackPanel extends JPanel {
 
     private void validateExport() {
         var chooser = new JFileChooser(db.getAppSetting("serverpack.fixture", System.getProperty("user.home")));
-        chooser.setDialogTitle("Choose an installed NeoForge server fixture");
+        chooser.setDialogTitle("Choose an installed Forge or NeoForge server fixture");
         chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
         var fixture = chooser.getSelectedFile().toPath();

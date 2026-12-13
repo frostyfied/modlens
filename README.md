@@ -7,6 +7,10 @@ For the current build, paired Prism trials, dedicated server checks, and the fea
 
 ---
 
+## Forge 1.20.1
+
+Build the Minecraft Forge mod with `.\gradlew.bat :forge:build`. Install the JAR from `forge/build/libs/` in a Minecraft 1.20.1 instance running Forge 47.3 or later in the 47.x series and Java 17. The same ModLens desktop app connects to either loader. For Prism installations, `tools/Update-Test-Mod.ps1 -InstancePath "<instance folder>"` builds and copies the matching JAR.
+
 ## Prerequisites
 
 - **Java Development Kit (JDK):** Java 21 LTS (e.g. Eclipse Adoptium Temurin 21)
